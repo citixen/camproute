@@ -141,6 +141,41 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cs.plan_search([straight_route()], 0)
 
+    def test_amenities_in_same_queries_with_narrow_corridor(self):
+        diag = [straight_route(51.3, 1.0, 46.6, 8.6, n=400)]  # ~800 km
+        camps_only = cs.plan_search(diag, 20000)
+        both = cs.plan_search(diag, 20000,
+                              amenities={"toilets": 1000, "drinking_water": 500})
+        # Toilets and water ride along in the campsite queries.
+        self.assertLessEqual(len(both.queries), len(camps_only.queries) + 1)
+        self.assertTrue(all("camp_site" in q for q in both.queries))
+        self.assertGreater(sum("toilets" in q for q in both.queries), 1)
+        self.assertTrue(any('["access"!~"^(private|no)$"]' in q for q in both.queries))
+        self.assertTrue(any('["amenity"="drinking_water"]' in q for q in both.queries))
+        # Amenities use a corridor far narrower than the campsites' 40 km one.
+        amenity_km2 = sum(cs._bbox_km2(b) for b in both.amenity_boxes)
+        self.assertLess(amenity_km2, 800 * 12)
+        # Every point within 1 km of the route is in an amenity box.
+        rng = random.Random(3)
+        for _ in range(2000):
+            base = rng.choice(diag[0])
+            ang, r = rng.uniform(0, 2 * math.pi), 1000 * math.sqrt(rng.random())
+            p = offset(base, north_m=r * math.sin(ang), east_m=r * math.cos(ang))
+            self.assertTrue(any(s <= p.lat <= n and w <= p.lon <= e
+                                for s, w, n, e in both.amenity_boxes), p)
+
+    def test_long_route_with_amenities_stays_few_queries(self):
+        # ~1,500 km due north, the worst case for strips (one per tile row).
+        north = [straight_route(36.0, 5.0, 49.5, 5.0, n=1500)]
+        plan = cs.plan_search(north, 5000, amenities={"toilets": 1000})
+        self.assertLessEqual(len(plan.queries), len(cs.plan_search(north, 5000).queries) + 1)
+
+    def test_amenity_distance_checked(self):
+        line = [straight_route(n=3)]
+        for bad in ({"toilets": 1001}, {"toilets": 0}, {"showers": 100}):
+            with self.assertRaises(ValueError, msg=bad):
+                cs.plan_search(line, 5000, amenities=bad)
+
 
 def fake_elements(line):
     mid = line[50]
@@ -154,6 +189,17 @@ def fake_elements(line):
         {"type": "node", "id": 4, "lat": mid.lat, "lon": mid.lon,
          "tags": {"tourism": "caravan_site", "name": "Aire"}},
         {"type": "relation", "id": 5, "tags": {"tourism": "camp_site"}},  # no position
+        # Amenities: each kept only within its own distance; private ones dropped.
+        {"type": "node", "id": 6, "lat": offset(line[20], north_m=300).lat, "lon": line[20].lon,
+         "tags": {"amenity": "toilets"}},
+        {"type": "node", "id": 7, "lat": offset(line[30], north_m=800).lat, "lon": line[30].lon,
+         "tags": {"amenity": "toilets", "name": "Village WC"}},
+        {"type": "node", "id": 8, "lat": offset(line[40], north_m=100).lat, "lon": line[40].lon,
+         "tags": {"amenity": "toilets", "access": "private"}},
+        {"type": "node", "id": 9, "lat": offset(line[60], north_m=600).lat, "lon": line[60].lon,
+         "tags": {"amenity": "drinking_water"}},
+        {"type": "node", "id": 10, "lat": offset(line[70], north_m=1500).lat, "lon": line[70].lon,
+         "tags": {"amenity": "drinking_water"}},
     ]
 
 
@@ -187,6 +233,25 @@ class FindTests(unittest.TestCase):
                                   kinds=("camp_site", "caravan_site"))
         self.assertIn(4, [s.osm_id for s in sites])
         self.assertEqual(next(s for s in sites if s.osm_id == 4).distance_m, 0.0)
+
+    def test_amenities_only_when_asked(self):
+        sites = cs.find_campsites(gpx_of(self.line), 5000, self.fetch)
+        self.assertFalse(any(s.is_amenity for s in sites))
+
+    def test_amenities_each_within_own_distance(self):
+        sites = cs.find_campsites(gpx_of(self.line), 5000, self.fetch,
+                                  amenities={"toilets": 500, "drinking_water": 1000})
+        self.assertEqual([(s.osm_id, s.kind) for s in sites],
+                         [(2, "camp_site"), (6, "toilets"), (1, "camp_site"),
+                          (9, "drinking_water")])
+        self.assertEqual(sites[1].display_name, "Unnamed toilets")
+        self.assertTrue(sites[1].is_amenity)
+        self.assertEqual(cs.count_text(sites, {"toilets": 500, "drinking_water": 1000}),
+                         "2 campsites, 1 toilet and 1 drinking water point")
+        self.assertEqual(cs.count_text(sites[:1]), "1 campsite")
+        wide = cs.find_campsites(gpx_of(self.line), 5000, self.fetch,
+                                 amenities={"toilets": 1000})
+        self.assertEqual([s.osm_id for s in wide if s.is_amenity], [6, 7])
 
     def test_duplicates_across_queries_merged(self):
         with mock.patch.object(cs, "MAX_QUERY_BOXES", 1):
@@ -274,6 +339,18 @@ class CampsCliTests(unittest.TestCase):
             data = json.loads(json_path.read_text(encoding="utf-8"))
             self.assertEqual(data[0]["osm_id"], 7)
             self.assertEqual(data[0]["tags"]["tourism"], "camp_site")
+
+    def test_toilets_and_water_options(self):
+        code, out, err = self.run_cli("--toilets", "500m", "--water")
+        self.assertEqual(code, 0)
+        self.assertIn("1 campsite, 0 toilets and 0 drinking water points found", out)
+        self.assertIn("toilets within 500 m, drinking water within 1 km", err)
+
+    def test_toilets_distance_capped(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            main(["camps", str(DATA / "komoot_tour.gpx"), "--toilets", "2km"])
+        self.assertIn("up to 1 km", err.getvalue())
 
     def test_too_far(self):
         code, out, _ = self.run_cli("-d", "500m")

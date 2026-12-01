@@ -32,7 +32,14 @@ from typing import Callable, Iterable
 from flask import Flask, abort, g, jsonify, redirect, render_template, request, url_for, Response
 
 from camproute import export
-from camproute.campsites import DEFAULT_KINDS, Campsite, find_campsites, plan_search
+from camproute.campsites import (
+    DEFAULT_KINDS,
+    MAX_AMENITY_DISTANCE_M,
+    Campsite,
+    count_text,
+    find_campsites,
+    plan_search,
+)
 from camproute.gpx import GpxData, GpxError, Point, parse_gpx
 from camproute.overpass import Fetcher, OverpassClient, OverpassError, default_cache_dir
 from camproute.web.limits import Limits
@@ -52,6 +59,16 @@ FORMAT_INFO = [
 ROUTE_FORMATS = {"gpx", "kml", "kmz", "geojson"}  # can carry the route line too
 UNITS = {"km": 1000.0, "mi": 1609.344}
 
+# Toilets and drinking water: (form field, kind, label), each with its own
+# distance picked from AMENITY_DISTANCES (metres; 0 = don't search).
+AMENITY_FIELDS = [
+    ("toilets", "toilets", "Public toilets"),
+    ("water", "drinking_water", "Drinking water"),
+]
+AMENITY_DISTANCES = [0, 100, 250, 500, 1000]
+# Small labels beside a name in the results table (campsites get none).
+KIND_TAGS = {"caravan_site": "caravan", "toilets": "toilets", "drinking_water": "water"}
+
 
 @dataclass
 class RouteFile:
@@ -70,6 +87,7 @@ class Job:
     distance_m: float
     distance_label: str
     kinds: tuple[str, ...]
+    amenities: dict[str, float] = field(default_factory=dict)  # kind -> metres
     owner: str = ""               # who asked: the browser's cookie
     state: str = "queued"         # queued, running, done, error
     message: str = "Waiting to start"
@@ -96,6 +114,15 @@ class Job:
     @property
     def multi(self) -> bool:
         return len(self.routes) > 1
+
+    @property
+    def amenity_parts(self) -> list[str]:
+        """['toilets within 500 m', 'drinking water within 1 km'] for the
+        amenities searched for."""
+        return [f"{label} within {_metres_text(self.amenities[kind])}"
+                for kind, label in (("toilets", "toilets"),
+                                    ("drinking_water", "drinking water"))
+                if kind in self.amenities]
 
     def status(self) -> dict:
         now = self.finished or time.time()
@@ -205,7 +232,7 @@ class JobRunner:
             job.message = "Something went wrong"
         else:
             job.state = "done"
-            job.message = f"Found {len(job.sites)} campsite{'s' if len(job.sites) != 1 else ''}"
+            job.message = f"Found {count_text(job.sites, job.amenities)}"
         finally:
             job.note = ""
             job.finished = time.time()
@@ -215,7 +242,8 @@ class JobRunner:
 
     def _search(self, job: Job) -> None:
         job.message = "Planning the search"
-        per_route = [len(plan_search(r.gpx.lines(), job.distance_m, job.kinds).queries)
+        per_route = [len(plan_search(r.gpx.lines(), job.distance_m, job.kinds,
+                                     amenities=job.amenities).queries)
                      for r in job.routes]
         job.total_queries = sum(per_route)
 
@@ -236,7 +264,7 @@ class JobRunner:
                                f"query {q} of {n}")
 
             sites = find_campsites(route.gpx, job.distance_m, fetch, job.kinds,
-                                   progress=progress)
+                                   progress=progress, amenities=job.amenities)
             before += per_route[i - 1]
             job.done_queries = before
             for s in sites:
@@ -284,6 +312,27 @@ def parse_distance_form(value: str, unit: str, limits: Limits | None = None) -> 
     if limits.max_distance_m and metres > limits.max_distance_m:
         raise ValueError(f"The distance can be at most {limits.distance_text()}")
     return metres
+
+
+def parse_amenity_form(form) -> dict[str, float]:
+    """{kind: metres} for the amenities the form asks for. Raises ValueError."""
+    out: dict[str, float] = {}
+    for name, kind, label in AMENITY_FIELDS:
+        raw = (form.get(name) or "0").strip()
+        try:
+            metres = float(raw)
+        except ValueError:
+            raise ValueError(f"Pick a distance for {label.lower()}") from None
+        if not 0 <= metres <= MAX_AMENITY_DISTANCE_M:
+            raise ValueError(f"{label} can be searched up to "
+                             f"{_metres_text(MAX_AMENITY_DISTANCE_M)} from the route")
+        if metres:
+            out[kind] = metres
+    return out
+
+
+def _metres_text(m: float) -> str:
+    return f"{m / 1000:g} km" if m >= 1000 else f"{m:g} m"
 
 
 def _route_name(filename: str, gpx: GpxData) -> str:
@@ -349,6 +398,8 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
     def form_page(error: str | None = None, status: int = 200, form=None):
         return render_template(
             "index.html", error=error, limits=limits,
+            amenity_fields=AMENITY_FIELDS, amenity_distances=AMENITY_DISTANCES,
+            metres_text=_metres_text,
             form=request.form if form is None else form,
         ), status
 
@@ -367,6 +418,7 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
         try:
             distance_m = parse_distance_form(request.form.get("distance", ""),
                                              request.form.get("unit", "km"), limits)
+            amenities = parse_amenity_form(request.form)
         except ValueError as exc:
             return form_page(str(exc), 400)
 
@@ -409,6 +461,7 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
             distance_m=distance_m,
             distance_label=f"{number:g} {'miles' if unit == 'mi' and number != 1 else unit}",
             kinds=kinds,
+            amenities=amenities,
             owner=owner(),
         )
         try:
@@ -430,6 +483,7 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
         return render_template(
             "job.html", job=job, rows=rows, formats=FORMAT_INFO,
             route_formats=ROUTE_FORMATS, poi_name=export.poi_name,
+            kind_tags=KIND_TAGS,
         )
 
     @app.get("/jobs/<job_id>/status")
@@ -446,7 +500,7 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
             [line for r in job.routes for line in r.gpx.lines()] if with_route else None)
         data = export.render(
             job.sites, fmt,
-            title=f"Campsites: {job.title}",
+            title=f"{'Campsites and facilities' if job.amenities else 'Campsites'}: {job.title}",
             route=route,
             routes=job.site_routes if job.multi else None,
         )

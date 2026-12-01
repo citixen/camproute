@@ -73,11 +73,24 @@ def bbox_query(
         raise ValueError("no bounding boxes")
     if not tag_filters:
         raise ValueError("no tag filters")
+    return multi_bbox_query([(bboxes, tag_filters)], timeout_s)
+
+
+def multi_bbox_query(
+    parts: Sequence[tuple[Sequence[BBox], Sequence[str]]],
+    timeout_s: int = 180,
+) -> str:
+    """Like ``bbox_query``, but each (boxes, tag filters) pair has its own
+    boxes, so one query can look for campsites in a wide corridor and for
+    toilets in a narrow one. Pairs with no boxes or no filters are skipped."""
     selects = "".join(
         f"nwr{f}({s:.5f},{w:.5f},{n:.5f},{e:.5f});"
+        for bboxes, tag_filters in parts
         for (s, w, n, e) in bboxes
         for f in tag_filters
     )
+    if not selects:
+        raise ValueError("nothing to search for")
     return f"[out:json][timeout:{timeout_s}];({selects});out center tags;"
 
 

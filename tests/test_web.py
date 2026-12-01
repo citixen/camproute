@@ -39,6 +39,13 @@ ELEMENTS = [
     # Caravan site: only with the box ticked.
     {"type": "node", "id": 4, "lat": 54.40, "lon": -3.19,
      "tags": {"tourism": "caravan_site", "name": "Motorhome stop"}},
+    # Toilets and water: only when asked for, each within its own distance.
+    {"type": "node", "id": 6, "lat": 54.402, "lon": -3.03,
+     "tags": {"amenity": "toilets"}},
+    {"type": "node", "id": 7, "lat": 54.4, "lon": -3.04,
+     "tags": {"amenity": "toilets", "access": "private"}},
+    {"type": "node", "id": 8, "lat": 54.406, "lon": -3.06,
+     "tags": {"amenity": "drinking_water", "name": "Spring"}},
     # Far away: never reported.
     {"type": "node", "id": 5, "lat": 55.5, "lon": -3.1,
      "tags": {"tourism": "camp_site", "name": "Too far"}},
@@ -123,6 +130,30 @@ class WebTest(unittest.TestCase):
         data = json.loads(self.client.get(job_url + "/download.json").data)
         self.assertEqual(data[3]["route"], "Stage two")
         self.assertEqual(data[3]["kind"], "caravan_site")
+
+    def test_toilets_and_water(self):
+        page = self.client.get("/").get_data(as_text=True)
+        self.assertIn('name="toilets"', page)
+        self.assertIn('name="water"', page)
+        # Toilets within 500 m (id 6 is ~220 m off); water within 500 m
+        # leaves out the spring ~670 m off, 1 km takes it.
+        job_url = self.post([("a.gpx", STAGE_1)], toilets="500", water="500").headers["Location"]
+        self.wait_done(job_url)
+        page = self.client.get(job_url).get_data(as_text=True)
+        self.assertIn("Found 2 campsites, 1 toilet and 0 drinking water points", page)
+        self.assertIn("toilets within 500 m and drinking water within 500 m", page)
+        job_url = self.post([("a.gpx", STAGE_1)], water="1000").headers["Location"]
+        self.wait_done(job_url)
+        rows = list(csv.DictReader(io.StringIO(
+            self.client.get(job_url + "/download.csv").data.decode("utf-8-sig"))))
+        self.assertEqual([r["type"] for r in rows], ["Campsite", "Drinking water", "Campsite"])
+        gpx = self.client.get(job_url + "/download.gpx").data
+        self.assertIn(b"<sym>Drinking Water</sym>", gpx)
+
+    def test_toilet_distance_capped(self):
+        r = self.post([("a.gpx", STAGE_1)], toilets="5000")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("up to 1 km", r.get_data(as_text=True))
 
     def test_other_formats_and_route_line(self):
         job_url = self.post([("a.gpx", STAGE_1)]).headers["Location"]
