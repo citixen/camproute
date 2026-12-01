@@ -128,7 +128,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(
             q,
             '[out:json][timeout:180];(nwr["tourism"="camp_site"]'
-            "(50.00000,2.00000,50.10000,2.20000););out center tags;",
+            "(50.00000,2.00000,50.10000,2.20000););out tags bb;",
         )
 
     def test_caravan_filter_included_on_request(self):
@@ -285,6 +285,77 @@ class CampsCliTests(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(main(["camps", str(DATA / "nope.gpx")]), 1)
         self.assertIn("ERROR", err.getvalue())
+
+
+class KindTests(unittest.TestCase):
+    def setUp(self):
+        self.line = straight_route()
+        mid = self.line[50]
+        self.mid = mid
+
+        def node(i, north, **tags):
+            p = offset(mid, north_m=north)
+            return {"type": "node", "id": i, "lat": p.lat, "lon": p.lon, "tags": tags}
+
+        self.elements = [
+            # A campsite outline (way with bounds) with a pitch inside it.
+            {"type": "way", "id": 10,
+             "bounds": {"minlat": offset(mid, north_m=900).lat, "minlon": mid.lon - 0.01,
+                        "maxlat": offset(mid, north_m=1100).lat, "maxlon": mid.lon + 0.01},
+             "tags": {"tourism": "camp_site", "name": "Big Camp"}},
+            node(11, 1000, tourism="camp_pitch", ref="12"),
+            node(12, 1500, tourism="camp_pitch"),       # in the outline's margin? no: 400 m out
+            node(13, 3000, tourism="camp_pitch", name="Trekking"),
+            node(14, 3050, tourism="camp_pitch"),       # same trekking site
+            node(20, 2000, tourism="wilderness_hut", name="Hut"),
+            node(30, 2500, amenity="shelter", shelter_type="lean_to"),
+            node(31, 2530, amenity="shelter", shelter_type="lean_to"),  # its twin
+            node(32, 2600, amenity="shelter", shelter_type="public_transport"),
+            node(40, 4000, tourism="camp_site", name="Private", access="private"),
+            node(41, 4100, tourism="camp_site", name="Club", access="members"),
+        ]
+
+    def find(self, kinds):
+        return cs.find_campsites(gpx_of(self.line), 5000,
+                                 lambda q: {"elements": self.elements}, kinds=kinds)
+
+    def test_default_is_campsites_without_private(self):
+        sites = self.find(cs.DEFAULT_KINDS)
+        self.assertEqual([s.osm_id for s in sites], [10, 41])
+        # Way position is the middle of its bounding box.
+        self.assertAlmostEqual(sites[0].distance_m, 1000, delta=5)
+
+    def test_extra_kinds(self):
+        sites = self.find(cs.KINDS)
+        ids = {s.osm_id for s in sites}
+        self.assertEqual(ids, {10, 41, 12, 13, 20, 30})
+        by_id = {s.osm_id: s for s in sites}
+        self.assertEqual(by_id[30].label, "Shelter (lean-to)")
+        self.assertEqual(by_id[30].display_name, "Unnamed shelter (lean-to)")
+        self.assertEqual(by_id[20].label, "Wilderness hut")
+        self.assertEqual(by_id[12].label, "Camp pitch")
+
+    def test_query_filters(self):
+        q = cs.plan_search([self.line], 1000, kinds=cs.KINDS).queries[0]
+        self.assertIn('["amenity"="shelter"]["shelter_type"~"^(basic_hut|lean_to)$"]', q)
+        self.assertIn('["tourism"="wilderness_hut"]', q)
+        # Pitches bring campsites along so pitches inside them can be dropped.
+        queries = []
+        cs.find_campsites(gpx_of(self.line), 1000,
+                          lambda q: queries.append(q) or {"elements": []},
+                          kinds=("camp_pitch",))
+        self.assertIn('"caravan_site"', queries[0])
+
+    def test_unknown_kind(self):
+        with self.assertRaises(ValueError):
+            self.find(("castle",))
+
+    def test_include_option(self):
+        from camplotter.cli import parse_include
+        self.assertEqual(parse_include("huts, shelters"), ("wilderness_hut", "shelter"))
+        self.assertEqual(set(parse_include("all")), set(cs.KINDS) - {"camp_site"})
+        with self.assertRaises(argparse.ArgumentTypeError):
+            parse_include("castles")
 
 
 if __name__ == "__main__":

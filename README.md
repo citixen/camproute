@@ -37,10 +37,12 @@ camplotter info "C:\path\to\route.gpx"
 camplotter camps "C:\path\to\route.gpx" --distance 5km
 camplotter camps route.gpx -d 2km -o camps.gpx -o camps.kml
 camplotter camps route.gpx -d 3mi --caravan            # include caravan/motorhome sites
+camplotter camps route.gpx --include huts,shelters     # also huts and lean-tos
 ```
 
 Prints every campsite within the distance, in route order, with how far along
-the route it is and how far off it. Distances accept `m`, `km` or `mi`; a bare
+the route it is and how far off it. On routes through France, French campsites
+also show their official grade and pitch count (see below). Distances accept `m`, `km` or `mi`; a bare
 number is km; the default is 5 km and the maximum 50 km.
 
 ## Exporting to map apps
@@ -75,7 +77,58 @@ Things to know about the apps:
 - **Google My Maps** imports up to 2,000 points per layer.
 
 Every export credits OpenStreetMap ("© OpenStreetMap contributors, ODbL"), as
-the data licence requires; keep that credit if you share the files.
+the data licence requires, plus Atout France when French graded campsites are
+included; keep those credits if you share the files. CSV files also have
+`grade` and `pitches` columns.
+
+### Other places to sleep
+
+By default only campsites are listed. `--include` adds other kinds, comma
+separated (or repeat it); each is labelled in the table and in the exported
+files, and has its own Garmin symbol and Google icon:
+
+| `--include` | What it adds (OpenStreetMap tag) |
+|-------------|-----------------------------------|
+| `caravan` | Caravan and motorhome sites, `tourism=caravan_site` (same as `--caravan`) |
+| `huts` | Unstaffed wilderness huts, `tourism=wilderness_hut` |
+| `shelters` | Shelters you can sleep in: basic huts and lean-tos, `amenity=shelter` with `shelter_type=basic_hut` or `lean_to` (not bus stops or picnic roofs) |
+| `pitches` | Lone camp pitches (`tourism=camp_pitch`) that aren't part of a campsite, such as trekking or bivouac spots |
+| `all` | All of the above |
+
+Places tagged `access=private` or `access=no` are always left out. Sites for
+members only (e.g. club sites) or that need a permit or booking are kept, and
+their description says so. Shelters, huts and pitches within about 100
+metres of one another are shown once.
+
+### French graded campsites
+
+On routes through France, Camplotter also uses France's official list of
+graded campsites (*campings classés*), published daily by Atout France on
+[data.gouv.fr](https://www.data.gouv.fr/datasets/59c36c6a88ee3826d5998a35/)
+under the Licence Ouverte. It gives each campsite's grade (1 to 5 stars, or
+*aire naturelle*), number of pitches, address and website.
+
+The list has no coordinates, so addresses are placed with the government's
+free geocoder (Base Adresse Nationale). The first run downloads the list
+(about 4 MB) and geocodes all 5,500 campsites in a few batch requests, which
+takes about a minute; both are cached in `%LOCALAPPDATA%\camplotter\france`
+(the list for 7 days, positions for 180 days).
+
+Each French site is then matched with OpenStreetMap by name and distance (or
+the same website):
+
+- **Matched:** the OSM campsite keeps its position and gains the grade and
+  pitch count.
+- **Not in OSM:** added as a campsite of its own, marked "official list only",
+  if its address was found to street level. Those placed by street only are
+  marked approximate.
+- **Only its town found:** used for matching but never added, as the town
+  centre can be kilometres from the campsite. `-v` lists these.
+
+On Canterbury to Andermatt at 5 km this grades 56 of the campsites found and
+adds 4 that OpenStreetMap doesn't have. `--no-france` turns it off. Exports
+credit Atout France and the Base Adresse Nationale wherever French data is
+used, alongside OpenStreetMap.
 
 ### Where the data comes from
 

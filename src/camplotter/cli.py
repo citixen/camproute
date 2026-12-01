@@ -11,7 +11,7 @@ import os
 import re
 import sys
 
-from camplotter import export
+from camplotter import export, france
 from camplotter.campsites import DEFAULT_KINDS, Campsite, find_campsites, plan_search
 from camplotter.gpx import GpxError, load_gpx
 from camplotter.overpass import (
@@ -22,6 +22,27 @@ from camplotter.overpass import (
 )
 
 _UNITS = {"m": 1.0, "km": 1000.0, "mi": 1609.344, "": 1000.0}
+
+# --include names -> OSM kinds.
+INCLUDE_CHOICES = {
+    "caravan": ("caravan_site",),
+    "huts": ("wilderness_hut",),
+    "shelters": ("shelter",),
+    "pitches": ("camp_pitch",),
+}
+INCLUDE_CHOICES["all"] = tuple(k for v in INCLUDE_CHOICES.values() for k in v)
+
+
+def parse_include(text: str) -> tuple[str, ...]:
+    kinds: list[str] = []
+    for name in (x.strip().lower() for x in text.split(",")):
+        if not name:
+            continue
+        if name not in INCLUDE_CHOICES:
+            raise argparse.ArgumentTypeError(
+                f"unknown --include {name!r}; use {', '.join(INCLUDE_CHOICES)}")
+        kinds.extend(INCLUDE_CHOICES[name])
+    return tuple(kinds)
 
 
 def parse_distance(text: str) -> float:
@@ -88,9 +109,21 @@ def _cmd_camps(args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 1
 
-    kinds = DEFAULT_KINDS + (("caravan_site",) if args.caravan else ())
+    extra = [k for group in (args.include or []) for k in group]
+    if args.caravan:
+        extra.append("caravan_site")
+    kinds = DEFAULT_KINDS + tuple(dict.fromkeys(k for k in extra if k not in DEFAULT_KINDS))
+
     def log(msg: str) -> None:
         print(msg, file=sys.stderr)
+
+    graded = None
+    if not args.no_france and france.route_near_france(gpx.lines()):
+        try:
+            graded = france.load_graded_list(
+                None if not args.no_cache else _temp_cache(), log=log).sites
+        except france.FranceDataError as exc:
+            log(f"WARNING: {exc}; carrying on with OpenStreetMap only")
 
     client = OverpassClient(
         endpoints=[args.overpass_url] if args.overpass_url else DEFAULT_ENDPOINTS,
@@ -106,6 +139,8 @@ def _cmd_camps(args: argparse.Namespace) -> int:
         sites = find_campsites(
             gpx, args.distance, client, kinds,
             progress=lambda i, n: log(f"  query {i}/{n}"),
+            graded=graded,
+            match_log=log if args.verbose else _quiet_detail(log),
         )
     except OverpassError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -122,8 +157,20 @@ def _cmd_camps(args: argparse.Namespace) -> int:
             return 1
         log(f"Wrote {len(sites)} campsites to {path}")
     if sites:
-        log(export.ATTRIBUTION)
+        for credit in export.credits(sites):
+            log(credit)
     return 0
+
+
+def _quiet_detail(log):
+    """Pass on summary lines only (detail lines start with spaces)."""
+    return lambda msg: None if msg.startswith(" ") else log(msg)
+
+
+def _temp_cache():
+    import tempfile
+    from pathlib import Path
+    return Path(tempfile.mkdtemp(prefix="camplotter-france-"))
 
 
 def _print_table(sites: list[Campsite]) -> None:
@@ -132,7 +179,14 @@ def _print_table(sites: list[Campsite]) -> None:
         return
     print(f"{'route km':>8}  {'off km':>6}  name")
     for s in sites:
-        extra = " (caravan site)" if s.kind == "caravan_site" else ""
+        bits = []
+        if s.kind != "camp_site":
+            bits.append(s.label.lower())
+        if s.graded:
+            bits.append(f"graded {export.grade_text(s)}")
+        if s.osm_type is None:
+            bits.append("official list only")
+        extra = f" ({'; '.join(bits)})" if bits else ""
         print(f"{s.along_m / 1000:8.1f}  {s.distance_m / 1000:6.2f}  {s.display_name}{extra}")
 
 
@@ -162,7 +216,20 @@ def main(argv: list[str] | None = None) -> int:
         help="also put the route itself in .gpx/.kml/.kmz/.geojson output")
     camps.add_argument(
         "--caravan", action="store_true",
-        help="include caravan/motorhome sites (tourism=caravan_site)")
+        help="include caravan/motorhome sites (same as --include caravan)")
+    camps.add_argument(
+        "--include", type=parse_include, action="append", metavar="TYPES",
+        help="also list other places to sleep, comma-separated: caravan "
+             "(motorhome sites), huts (unstaffed wilderness huts), shelters "
+             "(basic huts and lean-tos), pitches (lone camp pitches that aren't "
+             "part of a campsite), or all")
+    camps.add_argument(
+        "--no-france", action="store_true",
+        help="don't add France's official list of graded campsites "
+             "(Atout France), which is otherwise used on routes through France")
+    camps.add_argument(
+        "-v", "--verbose", action="store_true",
+        help="say which graded French campsites were left out and why")
     camps.add_argument(
         "--no-cache", action="store_true",
         help="always ask Overpass, ignoring saved results from the last 7 days")

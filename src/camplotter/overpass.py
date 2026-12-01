@@ -62,7 +62,10 @@ def bbox_query(
     of ``bboxes``.
 
     ``tag_filters`` are Overpass tag selectors such as ``["tourism"="camp_site"]``.
-    Ways and relations (campsite outlines) come back with a centre point.
+    Ways and relations (campsite outlines) come back with their bounding box,
+    whose middle is used as their position (the same point Overpass's
+    ``out center`` gives); the box also shows which pitches lie inside a
+    campsite.
 
     Bounding boxes are used rather than Overpass's ``around`` filter because
     ``around`` a long polyline is very slow on the public servers (a 150 km
@@ -78,7 +81,7 @@ def bbox_query(
         for (s, w, n, e) in bboxes
         for f in tag_filters
     )
-    return f"[out:json][timeout:{timeout_s}];({selects});out center tags;"
+    return f"[out:json][timeout:{timeout_s}];({selects});out tags bb;"
 
 
 def default_cache_dir() -> FsPath:
