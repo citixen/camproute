@@ -8,7 +8,9 @@ version = "0.1.0"
 description = "Find campsites along a GPS route and export them as POIs for map apps."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "truststore>=0.9",  # HTTPS via the OS certificate store
+]
 
 [project.scripts]
 camplotter = "camplotter.cli:main"

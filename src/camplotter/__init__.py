@@ -1,5 +1,6 @@
 """Camplotter: find campsites along a GPS route."""
 
+from camplotter.campsites import Campsite, find_campsites
 from camplotter.gpx import (
     GpxData,
     GpxError,
@@ -11,6 +12,8 @@ from camplotter.gpx import (
 )
 
 __all__ = [
+    "Campsite",
+    "find_campsites",
     "GpxData",
     "GpxError",
     "Path",
