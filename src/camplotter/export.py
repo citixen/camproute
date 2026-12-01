@@ -74,21 +74,36 @@ def write(
     ``route`` (the route's lines) is added as a track to GPX, KML, KMZ and
     GeoJSON output when given, so one file shows the route and its campsites.
     """
-    fmt = format_for(path)
-    if fmt == "gpx":
-        data = to_gpx(sites, title=title, route=route)
-    elif fmt == "kml":
-        data = to_kml(sites, title=title, route=route)
-    elif fmt == "kmz":
-        data = to_kmz(sites, title=title, route=route)
-    elif fmt == "geojson":
-        data = to_geojson(sites, title=title, route=route).encode("utf-8")
-    elif fmt == "json":
-        data = to_json(sites).encode("utf-8")
-    else:
-        data = to_csv(sites).encode("utf-8-sig")  # utf-8-sig so Excel shows accents
+    data = render(sites, format_for(path), title=title, route=route)
     with open(path, "wb") as fh:
         fh.write(data)
+
+
+def render(
+    sites: Sequence[Campsite],
+    fmt: str,
+    *,
+    title: str = "Campsites",
+    route: Sequence[Sequence[Point]] | None = None,
+    routes: Sequence[str] | None = None,
+) -> bytes:
+    """The file contents for format ``fmt`` (one of FORMATS), as bytes.
+
+    ``routes`` names the route each site came from; only CSV and JSON use it.
+    """
+    if fmt == "gpx":
+        return to_gpx(sites, title=title, route=route)
+    if fmt == "kml":
+        return to_kml(sites, title=title, route=route)
+    if fmt == "kmz":
+        return to_kmz(sites, title=title, route=route)
+    if fmt == "geojson":
+        return to_geojson(sites, title=title, route=route).encode("utf-8")
+    if fmt == "json":
+        return to_json(sites, routes).encode("utf-8")
+    if fmt == "csv":
+        return to_csv(sites, routes).encode("utf-8-sig")  # utf-8-sig so Excel shows accents
+    raise ExportError(f"unknown format {fmt!r}; use one of: " + ", ".join(FORMATS))
 
 
 # ---------------------------------------------------------------- text bits
@@ -312,17 +327,22 @@ def row(s: Campsite) -> dict:
     }
 
 
-def to_csv(sites: Sequence[Campsite]) -> str:
+def to_csv(sites: Sequence[Campsite], routes: Sequence[str] | None = None) -> str:
+    """CSV table. ``routes`` (one name per site) adds a leading ``route``
+    column, for results gathered from several GPX files."""
+    fields = (["route"] if routes is not None else []) + CSV_FIELDS
     buf = io.StringIO(newline="")
-    writer = csv.DictWriter(buf, fieldnames=CSV_FIELDS)
+    writer = csv.DictWriter(buf, fieldnames=fields)
     writer.writeheader()
-    writer.writerows(row(s) for s in sites)
+    for i, s in enumerate(sites):
+        writer.writerow({**({"route": routes[i]} if routes is not None else {}), **row(s)})
     return buf.getvalue()
 
 
-def to_json(sites: Sequence[Campsite]) -> str:
-    data = [{**row(s), "osm_type": s.osm_type, "osm_id": s.osm_id, "tags": s.tags}
-            for s in sites]
+def to_json(sites: Sequence[Campsite], routes: Sequence[str] | None = None) -> str:
+    data = [{**({"route": routes[i]} if routes is not None else {}), **row(s),
+             "osm_type": s.osm_type, "osm_id": s.osm_id, "tags": s.tags}
+            for i, s in enumerate(sites)]
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 

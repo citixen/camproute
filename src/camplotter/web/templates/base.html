@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Camplotter{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 4 3 28h26z' fill='%232f6f4e'/><path d='M16 14l-5 14h10z' fill='%23f4efe4'/></svg>">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="{{ url_for('index') }}">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4 3 28h26z" fill="currentColor"/><path d="M16 14l-5 14h10z" fill="var(--bg)"/></svg>
+      Camplotter
+    </a>
+    <span class="tagline">Campsites along your route</span>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer>
+    Campsite data © <a href="{{ copyright_url }}" target="_blank" rel="noopener">OpenStreetMap contributors</a>,
+    available under the <a href="{{ odbl_url }}" target="_blank" rel="noopener">Open Database Licence (ODbL)</a>.
+    Keep this credit if you share the files.
+  </footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

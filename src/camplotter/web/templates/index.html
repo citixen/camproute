@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Find campsites along a route</h1>
+<p class="lead">Upload one or more GPX files, choose how far from the route to look,
+and get every campsite in OpenStreetMap within that distance, ready for Excel or your map app.</p>
+
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+
+<form class="card" method="post" action="{{ url_for('search') }}" enctype="multipart/form-data" id="search-form">
+  <label class="drop" id="drop">
+    <input type="file" name="gpx" accept=".gpx,application/gpx+xml" multiple required id="gpx">
+    <span class="drop-title">Choose GPX files</span>
+    <span class="drop-hint" id="drop-hint">or drag them here. Several files (for example the stages of a trip) are searched together.</span>
+  </label>
+  <ul class="file-list" id="file-list" hidden></ul>
+
+  <div class="row">
+    <div class="field">
+      <label for="distance">Distance from the route</label>
+      <div class="distance">
+        <input type="number" id="distance" name="distance" min="0.1" max="50" step="0.1"
+               value="{{ form.get('distance', '5') }}" required>
+        <select name="unit" aria-label="Unit">
+          <option value="km" {% if form.get('unit', 'km') == 'km' %}selected{% endif %}>km</option>
+          <option value="mi" {% if form.get('unit') == 'mi' %}selected{% endif %}>miles</option>
+        </select>
+      </div>
+      <p class="hint">Straight-line distance either side. Up to 50 km (31 miles).</p>
+    </div>
+    <div class="field">
+      <span class="label">Also include</span>
+      <label class="check">
+        <input type="checkbox" name="caravan" value="1" {% if form.get('caravan') %}checked{% endif %}>
+        Caravan and motorhome sites
+      </label>
+    </div>
+  </div>
+
+  <button type="submit" class="primary" id="submit">Find campsites</button>
+  <p class="hint">A long route can take a couple of minutes the first time; the same search is instant for the next 7 days.
+    Files up to {{ max_mb }} MB in total, at most {{ max_files }} at once.</p>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const input = document.getElementById("gpx");
+  const drop = document.getElementById("drop");
+  const list = document.getElementById("file-list");
+  const form = document.getElementById("search-form");
+
+  function showFiles() {
+    list.innerHTML = "";
+    for (const f of input.files) {
+      const li = document.createElement("li");
+      li.textContent = f.name;
+      const size = document.createElement("span");
+      size.textContent = (f.size / 1024 / 1024).toFixed(1) + " MB";
+      li.appendChild(size);
+      list.appendChild(li);
+    }
+    list.hidden = input.files.length === 0;
+  }
+  input.addEventListener("change", showFiles);
+  ["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => {
+    e.preventDefault(); drop.classList.add("over");
+  }));
+  ["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => {
+    e.preventDefault(); drop.classList.remove("over");
+  }));
+  drop.addEventListener("drop", e => {
+    if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; showFiles(); }
+  });
+  form.addEventListener("submit", () => {
+    const b = document.getElementById("submit");
+    b.disabled = true; b.textContent = "Uploading…";
+  });
+  showFiles();
+})();
+</script>
+{% endblock %}

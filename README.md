@@ -7,10 +7,10 @@ them as POIs for map apps.
 
 ## Requirements
 
-Python 3.11 or newer. The only third-party package is
+Python 3.11 or newer, plus two packages that `pip install -e .` installs:
 [truststore](https://pypi.org/project/truststore/), which lets Python check
-HTTPS certificates with the Windows/macOS certificate store; `pip install -e .`
-installs it.
+HTTPS certificates with the Windows/macOS certificate store, and
+[Flask](https://flask.palletsprojects.com/) for the web interface.
 
 ## Setup
 
@@ -30,6 +30,31 @@ If PowerShell refuses to run `Activate.ps1`, run
 ```powershell
 camplotter info "C:\path\to\route.gpx"
 ```
+
+## Web interface
+
+```powershell
+camplotter web
+```
+
+Opens Camplotter in your browser at http://127.0.0.1:8000. Choose one or
+more GPX files, set the distance (km or miles) and whether to include caravan
+sites, then **Find campsites**. A progress page follows the search (a long
+route can take a couple of minutes the first time, and the public
+OpenStreetMap server is sometimes busy, which the page tells you about). When
+it's done you get a **Download CSV** button, the other formats below, and a
+table of the campsites. Press Ctrl+C in the terminal to stop it.
+
+Several files (for example the stages of a trip) are searched one after
+another and combined in the order you picked them. The CSV and JSON then get
+a `route` column saying which file each campsite came from; route km counts
+from the start of that file, and a campsite near two files is listed once,
+under the first.
+
+It only listens on your own computer (127.0.0.1), and results are kept in
+memory for 6 hours or until you stop it. `--port 8080` picks another port,
+`--no-browser` skips opening the browser. It's built with
+[Flask](https://flask.palletsprojects.com/), which `pip install -e .` installs.
 
 ## Finding campsites
 

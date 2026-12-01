@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}{{ job.title }} · Camplotter{% endblock %}
+{% block content %}
+<p class="back"><a href="{{ url_for('index') }}">← New search</a></p>
+<h1>{{ job.title }}</h1>
+<p class="lead">Campsites within {{ job.distance_label }} of
+  {% if job.multi %}{{ job.routes|length }} routes{% else %}the route{% endif %}{% if 'caravan_site' in job.kinds %}, including caravan sites{% endif %}.</p>
+
+<ul class="file-list">
+  {% for r in job.routes %}<li>{{ r.name }}<span>{{ '%.0f'|format(r.length_km) }} km</span></li>{% endfor %}
+</ul>
+
+{% if job.state in ('queued', 'running') %}
+<section class="card" id="progress" data-status-url="{{ url_for('job_status', job_id=job.id) }}">
+  <div class="progress-head">
+    <strong id="message">{{ job.message }}</strong>
+    <span id="elapsed" class="muted"></span>
+  </div>
+  <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="message">
+    <div class="fill indeterminate" id="fill"></div>
+  </div>
+  <p class="note" id="note" hidden></p>
+  <p class="hint" id="detail">Asking OpenStreetMap for campsites around the route, a strip at a time.
+    You can leave this page open; it updates by itself.</p>
+</section>
+
+{% elif job.state == 'error' %}
+<section class="card">
+  <div class="alert" role="alert"><strong>{{ job.message }}.</strong> {{ job.error }}</div>
+  <p>The public OpenStreetMap search server is sometimes busy. Wait a minute and
+    <a href="{{ url_for('index') }}">try again</a>; parts that already finished are saved, so it will be quicker.</p>
+</section>
+
+{% else %}
+<section class="card">
+  <h2>{{ job.message }}</h2>
+  {% if rows %}
+  <div class="downloads">
+    <a class="button primary" href="{{ url_for('download', job_id=job.id, fmt='csv') }}" download>Download CSV</a>
+    <span class="hint">Opens in Excel. Google My Maps can import it too (pick <code>lat</code> and <code>lon</code> as the position).</span>
+  </div>
+
+  <details class="more-formats">
+    <summary>Other formats for map apps and GPS devices</summary>
+    <label class="check">
+      <input type="checkbox" id="with-route"> Include the route line (GPX, KML, KMZ, GeoJSON)
+    </label>
+    <ul class="formats">
+      {% for fmt, label, use in formats %}{% if fmt != 'csv' %}
+      <li>
+        <a class="button" data-fmt="{{ fmt }}" {% if fmt in route_formats %}data-route{% endif %}
+           href="{{ url_for('download', job_id=job.id, fmt=fmt) }}" download>{{ label }}</a>
+        <span>{{ use }}</span>
+      </li>
+      {% endif %}{% endfor %}
+    </ul>
+    <p class="hint">Komoot and Strava keep only the line when you import a GPX, not its waypoints,
+      so load the campsites into the app or device you navigate with.</p>
+  </details>
+  {% else %}
+  <p>No campsites in OpenStreetMap within {{ job.distance_label }} of the route. Try a larger distance.</p>
+  {% endif %}
+</section>
+
+{% if rows %}
+<section>
+  <h2>The campsites</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr>
+      {% if job.multi %}<th>Route</th>{% endif %}
+      <th class="num">Route km</th><th class="num">Off route</th><th>Name</th><th>Website</th><th>Map</th>
+    </tr></thead>
+    <tbody>
+    {% for s, route in rows %}
+      <tr>
+        {% if job.multi %}<td class="route">{{ route }}</td>{% endif %}
+        <td class="num">{{ '%.1f'|format(s.along_m / 1000) }}</td>
+        <td class="num">{{ '%.1f km'|format(s.distance_m / 1000) if s.distance_m >= 1000 else '%.0f m'|format(s.distance_m) }}</td>
+        <td>{{ poi_name(s) }}{% if s.kind == 'caravan_site' %} <span class="tag">caravan</span>{% endif %}</td>
+        <td>{% set url = s.website|web_url %}{% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">site</a>{% endif %}</td>
+        <td><a href="{{ s.osm_url }}" target="_blank" rel="noopener">OSM</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  // Download links: add ?route=1 when the box is ticked.
+  const withRoute = document.getElementById("with-route");
+  if (withRoute) {
+    withRoute.addEventListener("change", () => {
+      document.querySelectorAll("a[data-route]").forEach(a => {
+        const url = new URL(a.href);
+        if (withRoute.checked) url.searchParams.set("route", "1");
+        else url.searchParams.delete("route");
+        a.href = url.toString();
+      });
+    });
+  }
+
+  // Progress: poll the status URL until the search is done, then reload.
+  const box = document.getElementById("progress");
+  if (!box) return;
+  const fill = document.getElementById("fill");
+  const message = document.getElementById("message");
+  const elapsed = document.getElementById("elapsed");
+  const note = document.getElementById("note");
+  const bar = fill.parentElement;
+  let failures = 0;
+
+  function fmtTime(s) {
+    return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s";
+  }
+
+  async function poll() {
+    try {
+      const r = await fetch(box.dataset.statusUrl, {cache: "no-store"});
+      if (r.status === 404) { location.reload(); return; }
+      const st = await r.json();
+      failures = 0;
+      if (st.state === "done" || st.state === "error") { location.reload(); return; }
+      message.textContent = st.message;
+      note.textContent = st.note;
+      note.hidden = !st.note;
+      if (st.elapsed) elapsed.textContent = fmtTime(st.elapsed);
+      if (st.total) {
+        // Count a query as half done while it's running, so the bar moves.
+        const pct = Math.min(100, Math.round(100 * (st.done + (st.state === "running" ? 0.5 : 0)) / st.total));
+        fill.classList.remove("indeterminate");
+        fill.style.width = pct + "%";
+        bar.setAttribute("aria-valuenow", pct);
+      }
+    } catch (e) {
+      if (++failures > 5) {
+        message.textContent = "Lost contact with Camplotter. Is it still running?";
+      }
+    }
+    setTimeout(poll, 1000);
+  }
+  poll();
+})();
+</script>
+{% endblock %}

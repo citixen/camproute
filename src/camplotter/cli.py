@@ -2,6 +2,7 @@
 
     python -m camplotter info route.gpx [more.gpx ...]
     python -m camplotter camps route.gpx --distance 5km [-o camps.gpx -o camps.kml]
+    python -m camplotter web
 """
 
 from __future__ import annotations
@@ -169,8 +170,23 @@ def main(argv: list[str] | None = None) -> int:
     camps.add_argument("--overpass-url", help="use this Overpass API endpoint")
     camps.set_defaults(func=_cmd_camps)
 
+    web = sub.add_parser(
+        "web", help="Open the web interface (upload GPX files in the browser)")
+    web.add_argument("--port", type=int, default=8000,
+                     help="port to listen on (default 8000)")
+    web.add_argument("--no-browser", action="store_true",
+                     help="don't open a browser window")
+    web.set_defaults(func=_cmd_web)
+
     args = parser.parse_args(argv)
     return args.func(args)
+
+
+def _cmd_web(args: argparse.Namespace) -> int:
+    from camplotter.web import run  # imports Flask, so only when asked for
+
+    run(port=args.port, open_browser=not args.no_browser)
+    return 0
 
 
 if __name__ == "__main__":
