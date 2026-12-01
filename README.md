@@ -9,17 +9,23 @@ them as POIs for map apps.
 
 Python 3.11 or newer. No third-party packages are needed yet.
 
+## Setup
+
+Create the virtual environment once, then activate it in each new terminal:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e .
+```
+
+If PowerShell refuses to run `Activate.ps1`, run
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+
 ## Try it
 
 ```powershell
-pip install -e .
 camplotter info "C:\path\to\route.gpx"
-```
-
-Or without installing:
-
-```powershell
-$env:PYTHONPATH = "src"; python -m camplotter info "C:\path\to\route.gpx"
 ```
 
 ## Using the loader
@@ -44,5 +50,5 @@ rather than failing the file; missing or out-of-range coordinates raise
 ## Tests
 
 ```powershell
-$env:PYTHONPATH = "src"; python -m unittest discover -s tests -v
+python -m unittest discover -s tests -v
 ```
