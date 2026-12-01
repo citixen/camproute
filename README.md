@@ -233,3 +233,9 @@ python -m unittest discover -s tests -v
 
 The tests use small made-up GPX files and a stand-in for the Overpass server, so they
 don't need the internet.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). Campsite data in the results
+is © OpenStreetMap contributors under the
+[ODbL](https://www.openstreetmap.org/copyright).
