@@ -24,7 +24,7 @@ DEFAULT_ENDPOINTS = (
     "https://overpass-api.de/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
 )
-USER_AGENT = "camplotter/0.1 (campsite finder for GPX routes)"
+USER_AGENT = "camproute/0.1 (campsite finder for GPX routes)"
 RETRY_STATUS = {429, 502, 503, 504}
 
 def _ssl_context() -> ssl.SSLContext:
@@ -86,7 +86,7 @@ def default_cache_dir() -> FsPath:
         base = os.environ.get("LOCALAPPDATA") or FsPath.home() / "AppData" / "Local"
     else:
         base = os.environ.get("XDG_CACHE_HOME") or FsPath.home() / ".cache"
-    return FsPath(base) / "camplotter" / "overpass"
+    return FsPath(base) / "camproute" / "overpass"
 
 
 class OverpassClient:

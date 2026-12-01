@@ -5,17 +5,17 @@ Every limit is checked before a search starts, and anything over a limit gets
 a plain message on the form instead. The command line has no limits.
 
 The defaults can be changed with environment variables (set them before
-``camplotter web``), or by passing a ``Limits`` to ``create_app``. Setting a
+``camproute web``), or by passing a ``Limits`` to ``create_app``. Setting a
 limit to 0 turns it off.
 
 ====================================  =======  ==================================
 Environment variable                  Default  Meaning
 ====================================  =======  ==================================
-``CAMPLOTTER_MAX_ROUTE_KM``           3000     total route length, all files
-``CAMPLOTTER_MAX_DISTANCE_KM``        20       search distance either side
-``CAMPLOTTER_MAX_FILE_MB``            10       size of each GPX file
-``CAMPLOTTER_MAX_FILES``              5        files per upload
-``CAMPLOTTER_MAX_QUEUED``             5        searches one person can have
+``CAMPROUTE_MAX_ROUTE_KM``           3000     total route length, all files
+``CAMPROUTE_MAX_DISTANCE_KM``        20       search distance either side
+``CAMPROUTE_MAX_FILE_MB``            10       size of each GPX file
+``CAMPROUTE_MAX_FILES``              5        files per upload
+``CAMPROUTE_MAX_QUEUED``             5        searches one person can have
                                                waiting or running at once
 ====================================  =======  ==================================
 """
@@ -28,11 +28,11 @@ from dataclasses import dataclass, fields
 MILE_M = 1609.344
 
 ENV_VARS = {
-    "max_route_km": "CAMPLOTTER_MAX_ROUTE_KM",
-    "max_distance_km": "CAMPLOTTER_MAX_DISTANCE_KM",
-    "max_file_mb": "CAMPLOTTER_MAX_FILE_MB",
-    "max_files": "CAMPLOTTER_MAX_FILES",
-    "max_queued": "CAMPLOTTER_MAX_QUEUED",
+    "max_route_km": "CAMPROUTE_MAX_ROUTE_KM",
+    "max_distance_km": "CAMPROUTE_MAX_DISTANCE_KM",
+    "max_file_mb": "CAMPROUTE_MAX_FILE_MB",
+    "max_files": "CAMPROUTE_MAX_FILES",
+    "max_queued": "CAMPROUTE_MAX_QUEUED",
 }
 
 
@@ -46,7 +46,7 @@ class Limits:
 
     @classmethod
     def from_env(cls, environ: dict[str, str] | None = None) -> "Limits":
-        """Defaults, overridden by any CAMPLOTTER_MAX_* environment variables.
+        """Defaults, overridden by any CAMPROUTE_MAX_* environment variables.
         Raises ValueError naming the variable if one isn't a number >= 0."""
         environ = os.environ if environ is None else environ
         values = {}

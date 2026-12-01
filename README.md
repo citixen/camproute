@@ -1,22 +1,32 @@
-# Camplotter
+# Camproute
 
-Takes a GPS route, finds campsites within a chosen distance of it, and exports
-them as POIs for map apps.
+Takes a GPS route (a GPX file), finds campsites within a chosen distance of
+it, and exports them as POIs for map apps and GPS devices. Use it from the
+command line or through a small web page that runs on your own computer.
 
-**Status:** GPX loading, campsite search and export to map apps work.
+Campsite data comes from [OpenStreetMap](https://www.openstreetmap.org); see
+[Where the data comes from](#where-the-data-comes-from).
 
 ## Requirements
 
-Python 3.11 or newer, plus two packages that `pip install -e .` installs:
-[truststore](https://pypi.org/project/truststore/), which lets Python check
-HTTPS certificates with the Windows/macOS certificate store, and
-[Flask](https://flask.palletsprojects.com/) for the web interface.
+- [Python](https://www.python.org/downloads/) 3.11 or newer
+- [Git](https://git-scm.com/downloads), to clone the repository
+- An internet connection (campsites are looked up on the public Overpass API)
+
+It runs on Windows, macOS and Linux. `pip install -e .` installs the two
+dependencies: [truststore](https://pypi.org/project/truststore/), which lets
+Python check HTTPS certificates with the operating system's certificate store,
+and [Flask](https://flask.palletsprojects.com/) for the web interface.
 
 ## Setup
 
-Create the virtual environment once, then activate it in each new terminal:
+Clone the repository and create a virtual environment in it once:
+
+**Windows (PowerShell)**
 
 ```powershell
+git clone https://github.com/citixen/camproute.git
+cd camproute
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e .
@@ -25,19 +35,37 @@ pip install -e .
 If PowerShell refuses to run `Activate.ps1`, run
 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 
-## Try it
+**macOS and Linux**
 
-```powershell
-camplotter info "C:\path\to\route.gpx"
+```bash
+git clone https://github.com/citixen/camproute.git
+cd camproute
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
 ```
+
+On Debian or Ubuntu you may need `sudo apt install python3-venv` first.
+
+In each new terminal, activate the environment again
+(`.\.venv\Scripts\Activate.ps1` on Windows, `source .venv/bin/activate` on
+macOS and Linux) before running `camproute`. Check it works with:
+
+```
+camproute info path/to/route.gpx
+```
+
+The examples below use `route.gpx`; give the full path if the file is
+somewhere else, for example `"C:\Users\you\Downloads\route.gpx"` or
+`~/Downloads/route.gpx`.
 
 ## Web interface
 
-```powershell
-camplotter web
+```
+camproute web
 ```
 
-Opens Camplotter in your browser at http://127.0.0.1:8000. Choose one or
+Opens Camproute in your browser at http://127.0.0.1:8000. Choose one or
 more GPX files, set the distance (km or miles) and whether to include caravan
 sites, then **Find campsites**. A progress page follows the search (a long
 route can take a couple of minutes the first time, and the public
@@ -51,6 +79,10 @@ a `route` column saying which file each campsite came from; route km counts
 from the start of that file, and a campsite near two files is listed once,
 under the first.
 
+It only listens on your own computer (127.0.0.1), and results are kept in
+memory for 6 hours or until you stop it. `--port 8080` picks another port,
+`--no-browser` skips opening the browser.
+
 ### Limits
 
 So one upload can't tie up the public OpenStreetMap servers for hours, the web
@@ -59,40 +91,43 @@ limit:
 
 | Limit | Default | Environment variable |
 | --- | --- | --- |
-| Total route length, all files together | 3,000 km | `CAMPLOTTER_MAX_ROUTE_KM` |
-| Distance from the route | 20 km | `CAMPLOTTER_MAX_DISTANCE_KM` |
-| Size of each GPX file | 10 MB | `CAMPLOTTER_MAX_FILE_MB` |
-| Files per upload | 5 | `CAMPLOTTER_MAX_FILES` |
-| Searches one person can have waiting or running | 5 | `CAMPLOTTER_MAX_QUEUED` |
+| Total route length, all files together | 3,000 km | `CAMPROUTE_MAX_ROUTE_KM` |
+| Distance from the route | 20 km | `CAMPROUTE_MAX_DISTANCE_KM` |
+| Size of each GPX file | 10 MB | `CAMPROUTE_MAX_FILE_MB` |
+| Files per upload | 5 | `CAMPROUTE_MAX_FILES` |
+| Searches one person can have waiting or running | 5 | `CAMPROUTE_MAX_QUEUED` |
 
-Set a variable before starting the web interface to change a limit, or to 0 to
-turn it off:
+Set a variable before starting the web interface to change a limit, or set it
+to 0 to turn that limit off:
 
 ```powershell
-$env:CAMPLOTTER_MAX_ROUTE_KM = "5000"
-camplotter web
+# Windows (PowerShell)
+$env:CAMPROUTE_MAX_ROUTE_KM = "5000"
+camproute web
+```
+
+```bash
+# macOS and Linux
+CAMPROUTE_MAX_ROUTE_KM=5000 camproute web
 ```
 
 Each browser's searches run one at a time: start another while one is running
 and it waits its turn, with the progress page saying so. Only one search runs
-at a time overall, too. The command line (`camplotter camps`) has no limits.
+at a time overall, too. The command line (`camproute camps`) has no limits.
 
-It only listens on your own computer (127.0.0.1), and results are kept in
-memory for 6 hours or until you stop it. `--port 8080` picks another port,
-`--no-browser` skips opening the browser. It's built with
-[Flask](https://flask.palletsprojects.com/), which `pip install -e .` installs.
+## Finding campsites from the command line
 
-## Finding campsites
-
-```powershell
-camplotter camps "C:\path\to\route.gpx" --distance 5km
-camplotter camps route.gpx -d 2km -o camps.gpx -o camps.kml
-camplotter camps route.gpx -d 3mi --caravan            # include caravan/motorhome sites
+```
+camproute camps route.gpx --distance 5km
+camproute camps route.gpx -d 2km -o camps.gpx -o camps.kml
+camproute camps route.gpx -d 3mi --caravan
 ```
 
 Prints every campsite within the distance, in route order, with how far along
 the route it is and how far off it. Distances accept `m`, `km` or `mi`; a bare
-number is km; the default is 5 km and the maximum 50 km.
+number is km; the default is 5 km and the maximum 50 km. `--caravan` also
+includes caravan and motorhome sites. `camproute camps --help` lists every
+option.
 
 ## Exporting to map apps
 
@@ -102,7 +137,7 @@ itself into GPX, KML/KMZ and GeoJSON files, so one file shows both.
 
 | File | Use it with |
 |------|-------------|
-| `.gpx` | Garmin devices (copy to `Garmin\NewFiles` on the device) and Garmin BaseCamp, OsmAnd, Organic Maps, Locus Map, Gaia GPS, most outdoor apps |
+| `.gpx` | Garmin devices (copy to `Garmin/NewFiles` on the device) and Garmin BaseCamp, OsmAnd, Organic Maps, Locus Map, Gaia GPS, most outdoor apps |
 | `.kml` / `.kmz` | Google My Maps (import into a layer), Google Earth, Organic Maps, maps.me |
 | `.geojson` | Web maps such as uMap or geojson.io |
 | `.csv` | Excel; Google My Maps also imports it (pick `lat`/`lon` as the position) |
@@ -121,22 +156,26 @@ Things to know about the apps:
   waypoints. Plan the route there, then load the campsites into the app or
   device you navigate with.
 - **Garmin devices** hold a limited number of saved locations (check your
-  model), so a long route at a wide distance may need a smaller `-d`. The
-  default 5 km on Canterbury to Andermatt gives 229.
+  model), so a long route at a wide distance may need a smaller `-d`. As a
+  guide, a route of roughly 1,000 km across western Europe found about 230 at 5 km.
 - **Google My Maps** imports up to 2,000 points per layer.
 
-Every export credits OpenStreetMap ("© OpenStreetMap contributors, ODbL"), as
-the data licence requires; keep that credit if you share the files.
-
-### Where the data comes from
+## Where the data comes from
 
 Campsites come from [OpenStreetMap](https://www.openstreetmap.org)
 (`tourism=camp_site`, plus `tourism=caravan_site` with `--caravan`) through the
 free [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API). OSM was
 chosen because it covers every country on a multi-country route in one place,
-needs no API key, and allows reuse (ODbL: credit "© OpenStreetMap
-contributors" if you share the results). Coverage is good across western
-Europe, but small or new sites can be missing and many entries have no name.
+needs no API key, and allows reuse. Coverage is good across western Europe,
+but small or new sites can be missing and many entries have no name.
+
+The data is © OpenStreetMap contributors and available under the
+[Open Database Licence (ODbL)](https://www.openstreetmap.org/copyright).
+Every export includes the credit "© OpenStreetMap contributors, ODbL"; keep it
+if you share the files or anything made from them.
+
+The public Overpass servers are shared and run by volunteers, so please keep
+searches reasonable. The web interface's limits are there for that reason.
 
 ### How long routes are handled
 
@@ -147,14 +186,16 @@ Every result is then checked against the full-resolution route, so nothing
 outside the distance is reported. A 1,500 km route at 5 km takes 3 queries,
 usually 1 to 3 minutes depending on how busy the public server is.
 
-Results are cached for 7 days in `%LOCALAPPDATA%\camplotter\overpass`, so
-running the same search again is instant. `--no-cache` forces a fresh lookup;
-`--overpass-url` picks a different Overpass server.
+Results are cached for 7 days, so running the same search again is instant.
+The cache is in `%LOCALAPPDATA%\camproute\overpass` on Windows and
+`~/.cache/camproute/overpass` on macOS and Linux (or under `$XDG_CACHE_HOME`
+if set). `--no-cache` forces a fresh lookup; `--overpass-url` picks a
+different Overpass server.
 
-## Using the loader
+## Using it from Python
 
 ```python
-from camplotter import load_gpx
+from camproute import load_gpx
 
 gpx = load_gpx("route.gpx")
 gpx.name, gpx.creator
@@ -173,8 +214,8 @@ rather than failing the file; missing or out-of-range coordinates raise
 Searching from Python:
 
 ```python
-from camplotter import find_campsites, load_gpx
-from camplotter.overpass import OverpassClient, default_cache_dir
+from camproute import find_campsites, load_gpx
+from camproute.overpass import OverpassClient, default_cache_dir
 
 sites = find_campsites(load_gpx("route.gpx"), 5000,
                        OverpassClient(cache_dir=default_cache_dir()))
@@ -184,6 +225,11 @@ for s in sites:
 
 ## Tests
 
-```powershell
+With the virtual environment active:
+
+```
 python -m unittest discover -s tests -v
 ```
+
+The tests use small made-up GPX files and a stand-in for the Overpass server, so they
+don't need the internet.

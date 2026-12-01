@@ -18,11 +18,11 @@ import math
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Sequence
 
-from camplotter.geo import M_PER_DEG_LAT, RouteIndex
-from camplotter.gpx import GpxData, Point, haversine_m
-from camplotter.overpass import BBox, Fetcher, bbox_query
+from camproute.geo import M_PER_DEG_LAT, RouteIndex
+from camproute.gpx import GpxData, Point, haversine_m
+from camproute.overpass import BBox, Fetcher, bbox_query
 
-# OSM tags Camplotter can search for. camp_site is the main one; caravan_site
+# OSM tags Camproute can search for. camp_site is the main one; caravan_site
 # is mostly motorhome aires, so it's opt-in.
 KIND_FILTERS = {
     "camp_site": '["tourism"="camp_site"]',

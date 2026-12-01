@@ -3,8 +3,8 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from camplotter import GpxError, Waypoint, load_gpx, parse_gpx
-from camplotter.cli import main
+from camproute import GpxError, Waypoint, load_gpx, parse_gpx
+from camproute.cli import main
 
 DATA = Path(__file__).parent / "data"
 
@@ -51,7 +51,7 @@ class StravaTests(unittest.TestCase):
     def test_gap_between_segments_not_counted(self):
         track = self.gpx.tracks[0]
         flat = track.points
-        from camplotter.gpx import polyline_length_m
+        from camproute.gpx import polyline_length_m
         self.assertLess(track.length_m, polyline_length_m(flat))
 
     def test_extensions_ignored(self):

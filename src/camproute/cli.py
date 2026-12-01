@@ -1,8 +1,8 @@
 """Command line entry point.
 
-    python -m camplotter info route.gpx [more.gpx ...]
-    python -m camplotter camps route.gpx --distance 5km [-o camps.gpx -o camps.kml]
-    python -m camplotter web
+    python -m camproute info route.gpx [more.gpx ...]
+    python -m camproute camps route.gpx --distance 5km [-o camps.gpx -o camps.kml]
+    python -m camproute web
 """
 
 from __future__ import annotations
@@ -12,10 +12,10 @@ import os
 import re
 import sys
 
-from camplotter import export
-from camplotter.campsites import DEFAULT_KINDS, Campsite, find_campsites, plan_search
-from camplotter.gpx import GpxError, load_gpx
-from camplotter.overpass import (
+from camproute import export
+from camproute.campsites import DEFAULT_KINDS, Campsite, find_campsites, plan_search
+from camproute.gpx import GpxError, load_gpx
+from camproute.overpass import (
     DEFAULT_ENDPOINTS,
     OverpassClient,
     OverpassError,
@@ -138,7 +138,7 @@ def _print_table(sites: list[Campsite]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="camplotter")
+    parser = argparse.ArgumentParser(prog="camproute")
     sub = parser.add_subparsers(dest="command", required=True)
 
     info = sub.add_parser("info", help="Summarise one or more GPX files")
@@ -183,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _cmd_web(args: argparse.Namespace) -> int:
-    from camplotter.web import run  # imports Flask, so only when asked for
+    from camproute.web import run  # imports Flask, so only when asked for
 
     run(port=args.port, open_browser=not args.no_browser)
     return 0

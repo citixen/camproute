@@ -1,7 +1,7 @@
-"""Camplotter: find campsites along a GPS route."""
+"""Camproute: find campsites along a GPS route."""
 
-from camplotter.campsites import Campsite, find_campsites
-from camplotter.gpx import (
+from camproute.campsites import Campsite, find_campsites
+from camproute.gpx import (
     GpxData,
     GpxError,
     Path,

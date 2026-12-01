@@ -6,9 +6,9 @@ import time
 import unittest
 from pathlib import Path
 
-from camplotter.overpass import OverpassError
-from camplotter.web import create_app, friendly_log, parse_distance_form
-from camplotter.web.limits import Limits
+from camproute.overpass import OverpassError
+from camproute.web import create_app, friendly_log, parse_distance_form
+from camproute.web.limits import Limits
 
 DATA = Path(__file__).parent / "data"
 
@@ -234,15 +234,15 @@ class LimitsTest(unittest.TestCase):
     def test_defaults_and_env(self):
         self.assertEqual(Limits(), Limits(3000, 20, 10, 5, 5))
         self.assertEqual(Limits.from_env({}), Limits())
-        lim = Limits.from_env({"CAMPLOTTER_MAX_ROUTE_KM": "5000", "CAMPLOTTER_MAX_FILES": "8",
-                               "CAMPLOTTER_MAX_FILE_MB": "0", "CAMPLOTTER_MAX_QUEUED": " "})
+        lim = Limits.from_env({"CAMPROUTE_MAX_ROUTE_KM": "5000", "CAMPROUTE_MAX_FILES": "8",
+                               "CAMPROUTE_MAX_FILE_MB": "0", "CAMPROUTE_MAX_QUEUED": " "})
         self.assertEqual((lim.max_route_km, lim.max_files, lim.max_queued), (5000, 8, 5))
         self.assertIsInstance(lim.max_files, int)
         self.assertIsNone(lim.max_file_bytes)
         self.assertIsNone(lim.max_request_bytes)
         for bad in ("lots", "-1", "inf", "nan"):
-            with self.assertRaisesRegex(ValueError, "CAMPLOTTER_MAX_DISTANCE_KM"):
-                Limits.from_env({"CAMPLOTTER_MAX_DISTANCE_KM": bad})
+            with self.assertRaisesRegex(ValueError, "CAMPROUTE_MAX_DISTANCE_KM"):
+                Limits.from_env({"CAMPROUTE_MAX_DISTANCE_KM": bad})
 
     def test_form_shows_limits(self):
         html = create_app(fake_factory(), Limits()).test_client().get("/").get_data(as_text=True)

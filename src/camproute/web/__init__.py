@@ -1,6 +1,6 @@
 """A small local web interface: upload GPX files, watch the search, download.
 
-Run it with ``camplotter web`` (or ``python -m camplotter.web``); it opens
+Run it with ``camproute web`` (or ``python -m camproute.web``); it opens
 http://127.0.0.1:8000 in the browser. It only listens on this computer.
 
 Flask was chosen because it's one small, well-known package that handles file
@@ -13,7 +13,7 @@ Several GPX files can be uploaded at once (for example the stages of one
 trip). Each is searched separately; the results are combined in upload order,
 and a campsite near two files is listed once, under the first.
 
-Uploads are checked against the limits in ``camplotter.web.limits`` (route
+Uploads are checked against the limits in ``camproute.web.limits`` (route
 length, distance, file size and count) before anything is searched. Each
 browser gets a cookie naming it, and its searches run one at a time; later
 ones wait their turn.
@@ -31,13 +31,13 @@ from typing import Callable, Iterable
 
 from flask import Flask, abort, g, jsonify, redirect, render_template, request, url_for, Response
 
-from camplotter import export
-from camplotter.campsites import DEFAULT_KINDS, Campsite, find_campsites, plan_search
-from camplotter.gpx import GpxData, GpxError, Point, parse_gpx
-from camplotter.overpass import Fetcher, OverpassClient, OverpassError, default_cache_dir
-from camplotter.web.limits import Limits
+from camproute import export
+from camproute.campsites import DEFAULT_KINDS, Campsite, find_campsites, plan_search
+from camproute.gpx import GpxData, GpxError, Point, parse_gpx
+from camproute.overpass import Fetcher, OverpassClient, OverpassError, default_cache_dir
+from camproute.web.limits import Limits
 
-USER_COOKIE = "camplotter_user"
+USER_COOKIE = "camproute_user"
 KEEP_JOBS_S = 6 * 3600  # finished searches stay downloadable this long
 
 FORMAT_INFO = [
@@ -139,7 +139,7 @@ class JobRunner:
             self._queue.append(job)
             self._update_waiting()
         threading.Thread(target=self._run, args=(job,), daemon=True,
-                         name=f"camplotter-job-{job.id[:8]}").start()
+                         name=f"camproute-job-{job.id[:8]}").start()
 
     def get(self, job_id: str) -> Job | None:
         with self._cond:
@@ -305,8 +305,8 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = limits.max_request_bytes
     runner = JobRunner(fetcher_factory or _default_fetcher_factory, max_running)
-    app.extensions["camplotter_runner"] = runner
-    app.extensions["camplotter_limits"] = limits
+    app.extensions["camproute_runner"] = runner
+    app.extensions["camproute_limits"] = limits
 
     def owner() -> str:
         """Who's asking: a random id kept in a cookie. A browser without one
@@ -314,9 +314,9 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
         cookie = request.cookies.get(USER_COOKIE, "")
         if re.fullmatch(r"[0-9a-f]{32}", cookie):
             return cookie
-        if "camplotter_user" not in g:
-            g.camplotter_user = uuid.uuid4().hex
-        return g.camplotter_user
+        if "camproute_user" not in g:
+            g.camproute_user = uuid.uuid4().hex
+        return g.camproute_user
 
     @app.after_request
     def _set_user_cookie(response: Response) -> Response:
@@ -475,8 +475,8 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
 def main(argv: Iterable[str] | None = None) -> int:
     import argparse
 
-    parser = argparse.ArgumentParser(prog="camplotter web",
-                                     description="Run the Camplotter web interface")
+    parser = argparse.ArgumentParser(prog="camproute web",
+                                     description="Run the Camproute web interface")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--no-browser", action="store_true",
                         help="don't open a browser window")
@@ -489,7 +489,7 @@ def run(port: int = 8000, open_browser: bool = True) -> None:
     import webbrowser
 
     url = f"http://127.0.0.1:{port}/"
-    print(f"Camplotter is running at {url}  (press Ctrl+C to stop)")
+    print(f"Camproute is running at {url}  (press Ctrl+C to stop)")
     if open_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     # Only this computer can connect (127.0.0.1). threaded so the progress

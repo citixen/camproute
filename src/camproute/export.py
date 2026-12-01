@@ -25,8 +25,8 @@ import zipfile
 from datetime import datetime, timezone
 from typing import Sequence
 
-from camplotter.campsites import Campsite
-from camplotter.gpx import Point
+from camproute.campsites import Campsite
+from camproute.gpx import Point
 
 ATTRIBUTION = "Campsite data © OpenStreetMap contributors, ODbL"
 ODBL_URL = "https://opendatacommons.org/licenses/odbl/"
@@ -155,7 +155,7 @@ def to_gpx(
     ET.register_namespace("", GPX_NS)
     q = lambda tag: f"{{{GPX_NS}}}{tag}"  # noqa: E731
 
-    root = ET.Element(q("gpx"), {"version": "1.1", "creator": "Camplotter"})
+    root = ET.Element(q("gpx"), {"version": "1.1", "creator": "Camproute"})
     # Element order below follows the GPX 1.1 schema.
     meta = ET.SubElement(root, q("metadata"))
     _sub(meta, q("name"), title)

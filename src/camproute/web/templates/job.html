@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ job.title }} · Camplotter{% endblock %}
+{% block title %}{{ job.title }} · Camproute{% endblock %}
 {% block content %}
 <p class="back"><a href="{{ url_for('index') }}">← New search</a></p>
 <h1>{{ job.title }}</h1>
@@ -140,7 +140,7 @@
       }
     } catch (e) {
       if (++failures > 5) {
-        message.textContent = "Lost contact with Camplotter. Is it still running?";
+        message.textContent = "Lost contact with Camproute. Is it still running?";
       }
     }
     setTimeout(poll, 1000);

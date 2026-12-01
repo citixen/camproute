@@ -9,10 +9,10 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from camplotter import export, load_gpx, parse_gpx
-from camplotter.campsites import Campsite
-from camplotter.cli import main
-from camplotter.gpx import Point
+from camproute import export, load_gpx, parse_gpx
+from camproute.campsites import Campsite
+from camproute.cli import main
+from camproute.gpx import Point
 
 DATA = Path(__file__).parent / "data"
 KML = "{http://www.opengis.net/kml/2.2}"
@@ -157,7 +157,7 @@ class CliExportTests(unittest.TestCase):
                 return {"elements": elements}
 
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch("camplotter.cli.OverpassClient", FakeClient), \
+        with mock.patch("camproute.cli.OverpassClient", FakeClient), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = main(["camps", str(DATA / "komoot_tour.gpx"), *args])
         return code, out.getvalue(), err.getvalue()

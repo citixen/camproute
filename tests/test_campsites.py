@@ -10,12 +10,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from camplotter import campsites as cs
-from camplotter import load_gpx
-from camplotter.cli import main, parse_distance
-from camplotter.geo import M_PER_DEG_LAT, RouteIndex, point_segment_distance_m
-from camplotter.gpx import GpxData, Path as GpxPath, Point
-from camplotter.overpass import OverpassClient, bbox_query
+from camproute import campsites as cs
+from camproute import load_gpx
+from camproute.cli import main, parse_distance
+from camproute.geo import M_PER_DEG_LAT, RouteIndex, point_segment_distance_m
+from camproute.gpx import GpxData, Path as GpxPath, Point
+from camproute.overpass import OverpassClient, bbox_query
 
 DATA = Path(__file__).parent / "data"
 
@@ -249,7 +249,7 @@ class CampsCliTests(unittest.TestCase):
                 return {"elements": elements}
 
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch("camplotter.cli.OverpassClient", FakeClient), \
+        with mock.patch("camproute.cli.OverpassClient", FakeClient), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = main(["camps", str(DATA / "komoot_tour.gpx"), *args])
         return code, out.getvalue(), err.getvalue()

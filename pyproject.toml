@@ -3,21 +3,21 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "camplotter"
+name = "camproute"
 version = "0.1.0"
 description = "Find campsites along a GPS route and export them as POIs for map apps."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "truststore>=0.9",  # HTTPS via the OS certificate store
-    "flask>=3.0",       # the web interface (camplotter web)
+    "flask>=3.0",       # the web interface (camproute web)
 ]
 
 [project.scripts]
-camplotter = "camplotter.cli:main"
+camproute = "camproute.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"camplotter.web" = ["templates/*.html", "static/*"]
+"camproute.web" = ["templates/*.html", "static/*"]

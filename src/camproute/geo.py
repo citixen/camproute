@@ -2,7 +2,7 @@
 
 Everything here works on (lat, lon) in degrees. Distances between a point and a
 route segment use a small local projection centred on the point, which is
-accurate to well under 1% for the distances Camplotter cares about (up to a few
+accurate to well under 1% for the distances Camproute cares about (up to a few
 tens of kilometres).
 """
 
@@ -12,7 +12,7 @@ import math
 from dataclasses import dataclass
 from typing import Iterable, Sequence
 
-from camplotter.gpx import EARTH_RADIUS_M, Point, haversine_m
+from camproute.gpx import EARTH_RADIUS_M, Point, haversine_m
 
 M_PER_DEG_LAT = math.pi * EARTH_RADIUS_M / 180.0  # ~111.2 km
 
