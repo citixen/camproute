@@ -3,7 +3,7 @@
 Takes a GPS route, finds campsites within a chosen distance of it, and exports
 them as POIs for map apps.
 
-**Status:** GPX loading and campsite search work. Export to map apps comes next.
+**Status:** GPX loading, campsite search and export to map apps work.
 
 ## Requirements
 
@@ -35,14 +35,47 @@ camplotter info "C:\path\to\route.gpx"
 
 ```powershell
 camplotter camps "C:\path\to\route.gpx" --distance 5km
-camplotter camps route.gpx -d 2km --output camps.csv   # or camps.json
+camplotter camps route.gpx -d 2km -o camps.gpx -o camps.kml
 camplotter camps route.gpx -d 3mi --caravan            # include caravan/motorhome sites
 ```
 
 Prints every campsite within the distance, in route order, with how far along
-the route it is and how far off it. `--output` also saves a CSV (opens in
-Excel) or a JSON file with all the OpenStreetMap tags. Distances accept `m`,
-`km` or `mi`; a bare number is km; the default is 5 km and the maximum 50 km.
+the route it is and how far off it. Distances accept `m`, `km` or `mi`; a bare
+number is km; the default is 5 km and the maximum 50 km.
+
+## Exporting to map apps
+
+`-o FILE` saves the campsites; the extension picks the format, and you can
+repeat `-o` to write several at once. `--with-route` also puts the route
+itself into GPX, KML/KMZ and GeoJSON files, so one file shows both.
+
+| File | Use it with |
+|------|-------------|
+| `.gpx` | Garmin devices (copy to `Garmin\NewFiles` on the device) and Garmin BaseCamp, OsmAnd, Organic Maps, Locus Map, Gaia GPS, most outdoor apps |
+| `.kml` / `.kmz` | Google My Maps (import into a layer), Google Earth, Organic Maps, maps.me |
+| `.geojson` | Web maps such as uMap or geojson.io |
+| `.csv` | Excel; Google My Maps also imports it (pick `lat`/`lon` as the position) |
+| `.json` | Scripts; includes every OpenStreetMap tag |
+
+Each campsite becomes a waypoint/placemark named after the site (unnamed sites
+are called e.g. "Campsite km 412" after their position along the route), with
+a note of its route km, how far off route it is, website, phone and
+OpenStreetMap link. GPX waypoints use Garmin's `Campground` symbol (`RV Park`
+for caravan sites) so they show with a tent icon on Garmin units. GPX output
+validates against the GPX 1.1 schema.
+
+Things to know about the apps:
+
+- **Komoot and Strava** keep only the line when you import a GPX, not its
+  waypoints. Plan the route there, then load the campsites into the app or
+  device you navigate with.
+- **Garmin devices** hold a limited number of saved locations (check your
+  model), so a long route at a wide distance may need a smaller `-d`. The
+  default 5 km on Canterbury to Andermatt gives 229.
+- **Google My Maps** imports up to 2,000 points per layer.
+
+Every export credits OpenStreetMap ("© OpenStreetMap contributors, ODbL"), as
+the data licence requires; keep that credit if you share the files.
 
 ### Where the data comes from
 

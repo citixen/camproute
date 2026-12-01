@@ -1,17 +1,17 @@
 """Command line entry point.
 
     python -m camplotter info route.gpx [more.gpx ...]
-    python -m camplotter camps route.gpx --distance 5km [--output camps.csv]
+    python -m camplotter camps route.gpx --distance 5km [-o camps.gpx -o camps.kml]
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
-import json
+import os
 import re
 import sys
 
+from camplotter import export
 from camplotter.campsites import DEFAULT_KINDS, Campsite, find_campsites, plan_search
 from camplotter.gpx import GpxError, load_gpx
 from camplotter.overpass import (
@@ -67,6 +67,17 @@ def _cmd_info(args: argparse.Namespace) -> int:
 
 
 def _cmd_camps(args: argparse.Namespace) -> int:
+    outputs = args.output or []
+    for path in outputs:
+        try:
+            export.format_for(path)
+        except export.ExportError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+    if args.with_route and not outputs:
+        print("ERROR: --with-route needs an --output file", file=sys.stderr)
+        return 1
+
     try:
         gpx = load_gpx(args.file)
     except (OSError, GpxError) as exc:
@@ -101,13 +112,17 @@ def _cmd_camps(args: argparse.Namespace) -> int:
         return 2
 
     _print_table(sites)
-    if args.output:
+    title = gpx.name or os.path.splitext(os.path.basename(args.file))[0]
+    route = gpx.lines() if args.with_route else None
+    for path in outputs:
         try:
-            _write_output(sites, args.output)
+            export.write(sites, path, title=f"Campsites: {title}", route=route)
         except OSError as exc:
-            print(f"ERROR writing {args.output}: {exc}", file=sys.stderr)
+            print(f"ERROR writing {path}: {exc}", file=sys.stderr)
             return 1
-        log(f"Wrote {len(sites)} campsites to {args.output}")
+        log(f"Wrote {len(sites)} campsites to {path}")
+    if sites:
+        log(export.ATTRIBUTION)
     return 0
 
 
@@ -119,40 +134,6 @@ def _print_table(sites: list[Campsite]) -> None:
     for s in sites:
         extra = " (caravan site)" if s.kind == "caravan_site" else ""
         print(f"{s.along_m / 1000:8.1f}  {s.distance_m / 1000:6.2f}  {s.display_name}{extra}")
-
-
-CSV_FIELDS = [
-    "name", "kind", "lat", "lon", "route_km", "off_route_km",
-    "website", "phone", "osm_url",
-]
-
-
-def _row(s: Campsite) -> dict:
-    return {
-        "name": s.name or "",
-        "kind": s.kind,
-        "lat": round(s.lat, 7),
-        "lon": round(s.lon, 7),
-        "route_km": round(s.along_m / 1000, 2),
-        "off_route_km": round(s.distance_m / 1000, 3),
-        "website": s.website or "",
-        "phone": s.phone or "",
-        "osm_url": s.osm_url,
-    }
-
-
-def _write_output(sites: list[Campsite], path: str) -> None:
-    if path.lower().endswith(".json"):
-        data = [{**_row(s), "osm_type": s.osm_type, "osm_id": s.osm_id, "tags": s.tags}
-                for s in sites]
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False, indent=2)
-    else:
-        # utf-8-sig so Excel shows accented names correctly
-        with open(path, "w", encoding="utf-8-sig", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS)
-            writer.writeheader()
-            writer.writerows(_row(s) for s in sites)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -171,7 +152,14 @@ def main(argv: list[str] | None = None) -> int:
         help="how far from the route to look, e.g. 5km, 800m, 3mi (default 5km; "
              "a bare number is km)")
     camps.add_argument(
-        "-o", "--output", help="also save results to a .csv or .json file")
+        "-o", "--output", action="append", metavar="FILE",
+        help="save results to FILE; the extension picks the format: .gpx "
+             "(Garmin, OsmAnd, Organic Maps, Locus...), .kml/.kmz (Google My "
+             "Maps, Google Earth, Organic Maps), .geojson, .csv or .json. "
+             "Repeat for several files")
+    camps.add_argument(
+        "--with-route", action="store_true",
+        help="also put the route itself in .gpx/.kml/.kmz/.geojson output")
     camps.add_argument(
         "--caravan", action="store_true",
         help="include caravan/motorhome sites (tourism=caravan_site)")
