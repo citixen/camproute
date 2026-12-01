@@ -35,7 +35,44 @@ SITES = [
     site(osm_id=3, kind="caravan_site", name="Aire", lat=47.8, lon=8.7, along_m=200_000.0,
          tags={"tourism": "caravan_site"}),
 ]
+TOILETS = site(osm_id=11, kind="toilets", name=None, along_m=5_000.0, distance_m=200.0,
+               tags={"amenity": "toilets", "fee": "no", "access": "yes"})
+WATER = site(osm_id=12, kind="drinking_water", name="Fontaine", along_m=6_000.0,
+             tags={"amenity": "drinking_water"})
 ROUTE = [[Point(47.5, 8.4, 400.0), Point(47.9, 8.8)], [Point(48.0, 8.9), Point(48.1, 9.0)]]
+
+
+class AmenityExportTests(unittest.TestCase):
+    def test_names_and_description(self):
+        self.assertEqual(export.poi_name(TOILETS), "Toilets km 5")
+        d = export.description(TOILETS)
+        self.assertTrue(d.startswith("Toilets\n"))
+        self.assertIn("Fee: no", d)
+        self.assertNotIn("Access", d)  # access=yes is the norm, not worth saying
+
+    def test_gpx_symbols_and_types(self):
+        root = ET.fromstring(export.to_gpx([SITES[0], TOILETS, WATER]))
+        wpts = root.findall(f"{GPX}wpt")
+        self.assertEqual([w.findtext(f"{GPX}sym") for w in wpts],
+                         ["Campground", "Restroom", "Drinking Water"])
+        self.assertEqual([w.findtext(f"{GPX}type") for w in wpts],
+                         ["Campsite", "Toilets", "Drinking water"])
+        self.assertIn("1 campsite, 1 toilet and 1 drinking water point",
+                      root.find(f"{GPX}metadata").findtext(f"{GPX}desc"))
+
+    def test_kml_styles(self):
+        root = ET.fromstring(export.to_kml([TOILETS, WATER]))
+        styles = [pm.findtext(f"{KML}styleUrl") for pm in root.iter(f"{KML}Placemark")]
+        self.assertEqual(styles, ["#toilets", "#drinking_water"])
+        ids = {st.get("id") for st in root.iter(f"{KML}Style")}
+        self.assertTrue({"toilets", "drinking_water"} <= ids)
+
+    def test_type_column(self):
+        rows = list(csv.DictReader(io.StringIO(export.to_csv([SITES[2], TOILETS, WATER]))))
+        self.assertEqual([r["type"] for r in rows], ["Caravan site", "Toilets", "Drinking water"])
+        self.assertEqual(rows[1]["kind"], "toilets")
+        geo = json.loads(export.to_geojson([WATER]))
+        self.assertEqual(geo["features"][0]["properties"]["type"], "Drinking water")
 
 
 class TextTests(unittest.TestCase):

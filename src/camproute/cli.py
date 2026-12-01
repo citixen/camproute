@@ -2,6 +2,7 @@
 
     python -m camproute info route.gpx [more.gpx ...]
     python -m camproute camps route.gpx --distance 5km [-o camps.gpx -o camps.kml]
+    python -m camproute camps route.gpx --toilets 500m --water
     python -m camproute web
 """
 
@@ -13,7 +14,14 @@ import re
 import sys
 
 from camproute import export
-from camproute.campsites import DEFAULT_KINDS, Campsite, find_campsites, plan_search
+from camproute.campsites import (
+    DEFAULT_KINDS,
+    MAX_AMENITY_DISTANCE_M,
+    Campsite,
+    count_text,
+    find_campsites,
+    plan_search,
+)
 from camproute.gpx import GpxError, load_gpx
 from camproute.overpass import (
     DEFAULT_ENDPOINTS,
@@ -37,6 +45,16 @@ def parse_distance(text: str) -> float:
         raise argparse.ArgumentTypeError("distance must be more than zero")
     if value > 50_000:
         raise argparse.ArgumentTypeError("distance is capped at 50 km")
+    return value
+
+
+def parse_amenity_distance(text: str) -> float:
+    """Like parse_distance, but capped at 1 km (for --toilets and --water)."""
+    value = parse_distance(text)
+    if value > MAX_AMENITY_DISTANCE_M:
+        raise argparse.ArgumentTypeError(
+            f"toilets and drinking water are searched up to "
+            f"{MAX_AMENITY_DISTANCE_M / 1000:g} km from the route")
     return value
 
 
@@ -90,6 +108,8 @@ def _cmd_camps(args: argparse.Namespace) -> int:
         return 1
 
     kinds = DEFAULT_KINDS + (("caravan_site",) if args.caravan else ())
+    amenities = {k: d for k, d in (("toilets", args.toilets),
+                                   ("drinking_water", args.water)) if d}
     def log(msg: str) -> None:
         print(msg, file=sys.stderr)
 
@@ -98,38 +118,58 @@ def _cmd_camps(args: argparse.Namespace) -> int:
         cache_dir=None if args.no_cache else default_cache_dir(),
         log=log,
     )
-    plan = plan_search(gpx.lines(), args.distance, kinds)
+    plan = plan_search(gpx.lines(), args.distance, kinds, amenities=amenities)
+    extras = "".join(
+        f", {label} within {_dist(amenities[k])}"
+        for k, label in (("toilets", "toilets"), ("drinking_water", "drinking water"))
+        if k in amenities)
     log(f"{gpx.name or args.file}: {gpx.length_m / 1000:.0f} km, "
-        f"searching {args.distance / 1000:g} km either side "
+        f"searching {args.distance / 1000:g} km either side{extras} "
         f"in {len(plan.queries)} Overpass quer{'y' if len(plan.queries) == 1 else 'ies'}")
 
     try:
         sites = find_campsites(
             gpx, args.distance, client, kinds,
             progress=lambda i, n: log(f"  query {i}/{n}"),
+            amenities=amenities,
         )
     except OverpassError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    _print_table(sites)
+    _print_table(sites, amenities)
     title = gpx.name or os.path.splitext(os.path.basename(args.file))[0]
+    what = "Campsites" if not amenities else "Campsites and facilities"
     route = gpx.lines() if args.with_route else None
     for path in outputs:
         try:
-            export.write(sites, path, title=f"Campsites: {title}", route=route)
+            export.write(sites, path, title=f"{what}: {title}", route=route)
         except OSError as exc:
             print(f"ERROR writing {path}: {exc}", file=sys.stderr)
             return 1
-        log(f"Wrote {len(sites)} campsites to {path}")
+        log(f"Wrote {count_text(sites, amenities)} to {path}")
     if sites:
         log(export.ATTRIBUTION)
     return 0
 
 
-def _print_table(sites: list[Campsite]) -> None:
-    print(f"{len(sites)} campsite{'s' if len(sites) != 1 else ''} found")
+def _dist(m: float) -> str:
+    return f"{m / 1000:g} km" if m >= 1000 else f"{m:g} m"
+
+
+_TABLE_TYPES = {"camp_site": "camp", "caravan_site": "caravan",
+                "toilets": "toilets", "drinking_water": "water"}
+
+
+def _print_table(sites: list[Campsite], amenities: dict[str, float] | None = None) -> None:
+    print(f"{count_text(sites, amenities or {})} found")
     if not sites:
+        return
+    if amenities:
+        print(f"{'route km':>8}  {'off km':>6}  {'type':<7}  name")
+        for s in sites:
+            print(f"{s.along_m / 1000:8.1f}  {s.distance_m / 1000:6.2f}  "
+                  f"{_TABLE_TYPES.get(s.kind, s.kind):<7}  {s.display_name}")
         return
     print(f"{'route km':>8}  {'off km':>6}  name")
     for s in sites:
@@ -164,6 +204,16 @@ def main(argv: list[str] | None = None) -> int:
     camps.add_argument(
         "--caravan", action="store_true",
         help="include caravan/motorhome sites (tourism=caravan_site)")
+    camps.add_argument(
+        "--toilets", nargs="?", const=MAX_AMENITY_DISTANCE_M, default=None,
+        type=parse_amenity_distance, metavar="DIST",
+        help="also find public toilets (amenity=toilets, not private) within "
+             "DIST of the route, at most 1km (default 1km)")
+    camps.add_argument(
+        "--water", nargs="?", const=MAX_AMENITY_DISTANCE_M, default=None,
+        type=parse_amenity_distance, metavar="DIST",
+        help="also find drinking water (amenity=drinking_water, not private) "
+             "within DIST of the route, at most 1km (default 1km)")
     camps.add_argument(
         "--no-cache", action="store_true",
         help="always ask Overpass, ignoring saved results from the last 7 days")

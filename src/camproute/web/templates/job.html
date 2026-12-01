@@ -4,7 +4,7 @@
 <p class="back"><a href="{{ url_for('index') }}">← New search</a></p>
 <h1>{{ job.title }}</h1>
 <p class="lead">Campsites within {{ job.distance_label }} of
-  {% if job.multi %}{{ job.routes|length }} routes{% else %}the route{% endif %}{% if 'caravan_site' in job.kinds %}, including caravan sites{% endif %}.</p>
+  {% if job.multi %}{{ job.routes|length }} routes{% else %}the route{% endif %}{% if 'caravan_site' in job.kinds %}, including caravan sites{% endif %}{% set extra = job.amenity_parts %}{% if extra %}{% if extra|length == 2 %}, {{ extra[0] }} and {{ extra[1] }}{% else %}, and {{ extra[0] }}{% endif %}{% endif %}.</p>
 
 <ul class="file-list">
   {% for r in job.routes %}<li>{{ r.name }}<span>{{ '%.0f'|format(r.length_km) }} km</span></li>{% endfor %}
@@ -20,7 +20,7 @@
     <div class="fill indeterminate" id="fill"></div>
   </div>
   <p class="note" id="note" hidden></p>
-  <p class="hint" id="detail">Asking OpenStreetMap for campsites around the route, a strip at a time.
+  <p class="hint" id="detail">Asking OpenStreetMap for campsites{% if job.amenities %} and facilities{% endif %} around the route, a strip at a time.
     You can leave this page open; it updates by itself.</p>
 </section>
 
@@ -58,13 +58,13 @@
       so load the campsites into the app or device you navigate with.</p>
   </details>
   {% else %}
-  <p>No campsites in OpenStreetMap within {{ job.distance_label }} of the route. Try a larger distance.</p>
+  <p>Nothing in OpenStreetMap within those distances of the route. Try a larger distance.</p>
   {% endif %}
 </section>
 
 {% if rows %}
 <section>
-  <h2>The campsites</h2>
+  <h2>{% if job.amenities %}What was found{% else %}The campsites{% endif %}</h2>
   <div class="table-wrap">
   <table>
     <thead><tr>
@@ -77,7 +77,7 @@
         {% if job.multi %}<td class="route">{{ route }}</td>{% endif %}
         <td class="num">{{ '%.1f'|format(s.along_m / 1000) }}</td>
         <td class="num">{{ '%.1f km'|format(s.distance_m / 1000) if s.distance_m >= 1000 else '%.0f m'|format(s.distance_m) }}</td>
-        <td>{{ poi_name(s) }}{% if s.kind == 'caravan_site' %} <span class="tag">caravan</span>{% endif %}</td>
+        <td>{{ poi_name(s) }}{% if s.kind in kind_tags %} <span class="tag tag-{{ s.kind }}">{{ kind_tags[s.kind] }}</span>{% endif %}</td>
         <td>{% set url = s.website|web_url %}{% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">site</a>{% endif %}</td>
         <td><a href="{{ s.osm_url }}" target="_blank" rel="noopener">OSM</a></td>
       </tr>

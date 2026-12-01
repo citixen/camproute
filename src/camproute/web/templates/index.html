@@ -20,7 +20,7 @@ and get every campsite in OpenStreetMap within that distance, ready for Excel or
 
   <div class="row">
     <div class="field">
-      <label for="distance">Distance from the route</label>
+      <label for="distance">Campsites within</label>
       <div class="distance">
         <input type="number" id="distance" name="distance" min="0.1" step="0.1"
                {% if limits.max_distance_km %}max="{{ limits.max_distance_km }}"{% endif %}
@@ -40,6 +40,20 @@ and get every campsite in OpenStreetMap within that distance, ready for Excel or
       </label>
     </div>
   </div>
+
+  <div class="row">
+    {% for name, kind, label in amenity_fields %}
+    <div class="field">
+      <label for="{{ name }}">{{ label }} within</label>
+      <select name="{{ name }}" id="{{ name }}">
+        {% for m in amenity_distances %}
+        <option value="{{ m }}" {% if form.get(name, '0') == m|string %}selected{% endif %}>{{ metres_text(m) if m else "Don't include" }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="hint">Public toilets and drinking water taps or fountains, searched separately from campsites, up to 1 km from the route. Private ones are left out.</p>
 
   <button type="submit" class="primary" id="submit">Find campsites</button>
   <p class="hint">A long route can take a couple of minutes the first time; the same search is instant for the next 7 days.

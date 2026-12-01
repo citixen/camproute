@@ -1,7 +1,8 @@
 # Camproute
 
 Takes a GPS route (a GPX file), finds campsites within a chosen distance of
-it, and exports them as POIs for map apps and GPS devices. Use it from the
+it (and, if you like, public toilets and drinking water close to it), and
+exports them as POIs for map apps and GPS devices. Use it from the
 command line or through a small web page that runs on your own computer.
 
 Campsite data comes from [OpenStreetMap](https://www.openstreetmap.org); see
@@ -67,7 +68,8 @@ camproute web
 
 Opens Camproute in your browser at http://127.0.0.1:8000. Choose one or
 more GPX files, set the distance (km or miles) and whether to include caravan
-sites, then **Find campsites**. A progress page follows the search (a long
+sites, optionally pick distances for public toilets and drinking water (each
+up to 1 km, or "Don't include"), then **Find campsites**. A progress page follows the search (a long
 route can take a couple of minutes the first time, and the public
 OpenStreetMap server is sometimes busy, which the page tells you about). When
 it's done you get a **Download CSV** button, the other formats below, and a
@@ -121,13 +123,20 @@ at a time overall, too. The command line (`camproute camps`) has no limits.
 camproute camps route.gpx --distance 5km
 camproute camps route.gpx -d 2km -o camps.gpx -o camps.kml
 camproute camps route.gpx -d 3mi --caravan
+camproute camps route.gpx -d 5km --toilets 500m --water
 ```
 
 Prints every campsite within the distance, in route order, with how far along
 the route it is and how far off it. Distances accept `m`, `km` or `mi`; a bare
 number is km; the default is 5 km and the maximum 50 km. `--caravan` also
-includes caravan and motorhome sites. `camproute camps --help` lists every
-option.
+includes caravan and motorhome sites.
+
+`--toilets` and `--water` also find public toilets and drinking water (taps,
+fountains, springs marked as drinkable), each within its own distance of up
+to 1 km; on its own each means 1 km, or give a distance such as
+`--toilets 300m`. Put them after the GPX file. Private ones (`access=private`
+or `access=no`) are left out. With either, the table gains a type column.
+`camproute camps --help` lists every option.
 
 ## Exporting to map apps
 
@@ -146,8 +155,13 @@ itself into GPX, KML/KMZ and GeoJSON files, so one file shows both.
 Each campsite becomes a waypoint/placemark named after the site (unnamed sites
 are called e.g. "Campsite km 412" after their position along the route), with
 a note of its route km, how far off route it is, website, phone and
-OpenStreetMap link. GPX waypoints use Garmin's `Campground` symbol (`RV Park`
-for caravan sites) so they show with a tent icon on Garmin units. GPX output
+OpenStreetMap link. Toilets and drinking water work the same way ("Toilets km
+87", "Drinking water km 90"). GPX waypoints use Garmin's `Campground` symbol
+(`RV Park` for caravan sites, `Restroom` for toilets, `Drinking Water` for
+water) so they show with a matching icon on Garmin units, and their `<type>`
+says what they are. KML/KMZ use a separate icon for each type, and CSV,
+GeoJSON and JSON have a `type` column (`Campsite`, `Caravan site`, `Toilets`,
+`Drinking water`) next to the OSM `kind`. GPX output
 validates against the GPX 1.1 schema.
 
 Things to know about the apps:
@@ -163,7 +177,8 @@ Things to know about the apps:
 ## Where the data comes from
 
 Campsites come from [OpenStreetMap](https://www.openstreetmap.org)
-(`tourism=camp_site`, plus `tourism=caravan_site` with `--caravan`) through the
+(`tourism=camp_site`, plus `tourism=caravan_site` with `--caravan`; toilets
+are `amenity=toilets` and drinking water `amenity=drinking_water`) through the
 free [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API). OSM was
 chosen because it covers every country on a multi-country route in one place,
 needs no API key, and allows reuse. Coverage is good across western Europe,
@@ -185,6 +200,11 @@ strips and sent as a few bounding-box queries of at most about 10,000 km² each.
 Every result is then checked against the full-resolution route, so nothing
 outside the distance is reported. A 1,500 km route at 5 km takes 3 queries,
 usually 1 to 3 minutes depending on how busy the public server is.
+
+Toilets and drinking water are fetched in the same queries, but over a narrow
+corridor of 2.5 km tiles that covers just their own distance (at most 1 km),
+so a wide campsite search doesn't pull in every toilet in a 40 km band. They
+add at most a query or so to a long route.
 
 Results are cached for 7 days, so running the same search again is instant.
 The cache is in `%LOCALAPPDATA%\camproute\overpass` on Windows and
@@ -222,6 +242,10 @@ sites = find_campsites(load_gpx("route.gpx"), 5000,
 for s in sites:
     s.display_name, s.lat, s.lon, s.distance_m, s.along_m, s.osm_url, s.tags
 ```
+
+Pass `amenities={"toilets": 500, "drinking_water": 1000}` (metres, at most
+1,000 each) to find those too; they come back in the same list, with
+`s.kind` set to `toilets` or `drinking_water`.
 
 ## Tests
 
