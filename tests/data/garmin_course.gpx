@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" creator="Garmin Connect" version="1.1">
+  <metadata>
+    <name>Lake District overnighter</name>
+    <link href="connect.garmin.com"><text>Garmin Connect</text></link>
+  </metadata>
+  <wpt lat="54.4500" lon="-3.0900">
+    <ele>150</ele>
+    <name>Water stop</name>
+    <cmt>Tap by the church</cmt>
+    <sym>Drinking Water</sym>
+    <type>Water</type>
+  </wpt>
+  <rte>
+    <name>Lake District overnighter</name>
+    <rtept lat="54.4300" lon="-3.0300"><ele>100</ele></rtept>
+    <rtept lat="54.4400" lon="-3.0600"><ele>120</ele></rtept>
+    <rtept lat="54.4500" lon="-3.0900"><ele>150</ele></rtept>
+  </rte>
+</gpx>
