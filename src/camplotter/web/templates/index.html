@@ -6,7 +6,11 @@ and get every campsite in OpenStreetMap within that distance, ready for Excel or
 
 {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
 
-<form class="card" method="post" action="{{ url_for('search') }}" enctype="multipart/form-data" id="search-form">
+<div class="alert" role="alert" id="client-error" hidden></div>
+
+<form class="card" method="post" action="{{ url_for('search') }}" enctype="multipart/form-data" id="search-form"
+      data-max-files="{{ limits.max_files }}" data-max-file-bytes="{{ limits.max_file_bytes or 0 }}"
+      data-max-km="{{ limits.max_distance_km }}">
   <label class="drop" id="drop">
     <input type="file" name="gpx" accept=".gpx,application/gpx+xml" multiple required id="gpx">
     <span class="drop-title">Choose GPX files</span>
@@ -18,14 +22,15 @@ and get every campsite in OpenStreetMap within that distance, ready for Excel or
     <div class="field">
       <label for="distance">Distance from the route</label>
       <div class="distance">
-        <input type="number" id="distance" name="distance" min="0.1" max="50" step="0.1"
+        <input type="number" id="distance" name="distance" min="0.1" step="0.1"
+               {% if limits.max_distance_km %}max="{{ limits.max_distance_km }}"{% endif %}
                value="{{ form.get('distance', '5') }}" required>
-        <select name="unit" aria-label="Unit">
+        <select name="unit" aria-label="Unit" id="unit">
           <option value="km" {% if form.get('unit', 'km') == 'km' %}selected{% endif %}>km</option>
           <option value="mi" {% if form.get('unit') == 'mi' %}selected{% endif %}>miles</option>
         </select>
       </div>
-      <p class="hint">Straight-line distance either side. Up to 50 km (31 miles).</p>
+      <p class="hint">Straight-line distance either side.{% if limits.max_distance_km %} Up to {{ limits.distance_text() }}.{% endif %}</p>
     </div>
     <div class="field">
       <span class="label">Also include</span>
@@ -38,7 +43,10 @@ and get every campsite in OpenStreetMap within that distance, ready for Excel or
 
   <button type="submit" class="primary" id="submit">Find campsites</button>
   <p class="hint">A long route can take a couple of minutes the first time; the same search is instant for the next 7 days.
-    Files up to {{ max_mb }} MB in total, at most {{ max_files }} at once.</p>
+    {% if limits.max_files %}At most {{ limits.max_files }} file{{ 's' if limits.max_files != 1 }} at once{% if limits.max_file_mb %}, each up to {{ limits.file_text() }}{% endif %}.
+    {% elif limits.max_file_mb %}Each file can be up to {{ limits.file_text() }}.{% endif %}
+    {% if limits.max_route_km %}Routes up to {{ limits.route_text() }} in total.{% endif %}
+    Your searches run one at a time; a new one waits for the last to finish.</p>
 </form>
 {% endblock %}
 
@@ -49,6 +57,35 @@ and get every campsite in OpenStreetMap within that distance, ready for Excel or
   const drop = document.getElementById("drop");
   const list = document.getElementById("file-list");
   const form = document.getElementById("search-form");
+  const error = document.getElementById("client-error");
+  const distance = document.getElementById("distance");
+  const unit = document.getElementById("unit");
+  const maxFiles = Number(form.dataset.maxFiles);
+  const maxBytes = Number(form.dataset.maxFileBytes);
+  const maxKm = Number(form.dataset.maxKm);
+
+  // The server checks all of this too; this just says so before uploading.
+  function problems() {
+    const out = [];
+    if (maxFiles && input.files.length > maxFiles)
+      out.push(`You chose ${input.files.length} files; upload at most ${maxFiles} at a time.`);
+    const big = [...input.files].filter(f => maxBytes && f.size > maxBytes);
+    if (big.length)
+      out.push(big.map(f => `${f.name} is ${(f.size / 1024 / 1024).toFixed(1)} MB`).join("; ") +
+               `. Each file can be at most ${+(maxBytes / 1024 / 1024).toFixed(1)} MB.`);
+    return out;
+  }
+  function check() {
+    const p = problems();
+    error.textContent = p.join(" ");
+    error.hidden = p.length === 0;
+    return p.length === 0;
+  }
+  function setMax() {
+    if (maxKm) distance.max = unit.value === "mi" ? (maxKm / 1.609344).toFixed(1) : maxKm;
+  }
+  unit.addEventListener("change", setMax);
+  setMax();
 
   function showFiles() {
     list.innerHTML = "";
@@ -61,6 +98,7 @@ and get every campsite in OpenStreetMap within that distance, ready for Excel or
       list.appendChild(li);
     }
     list.hidden = input.files.length === 0;
+    check();
   }
   input.addEventListener("change", showFiles);
   ["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => {
@@ -72,7 +110,8 @@ and get every campsite in OpenStreetMap within that distance, ready for Excel or
   drop.addEventListener("drop", e => {
     if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; showFiles(); }
   });
-  form.addEventListener("submit", () => {
+  form.addEventListener("submit", e => {
+    if (!check()) { e.preventDefault(); return; }
     const b = document.getElementById("submit");
     b.disabled = true; b.textContent = "Uploading…";
   });

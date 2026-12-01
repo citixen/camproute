@@ -8,6 +8,7 @@ from pathlib import Path
 
 from camplotter.overpass import OverpassError
 from camplotter.web import create_app, friendly_log, parse_distance_form
+from camplotter.web.limits import Limits
 
 DATA = Path(__file__).parent / "data"
 
@@ -150,7 +151,7 @@ class WebTest(unittest.TestCase):
 
         r = self.post([("a.gpx", STAGE_1)], distance="80")
         self.assertEqual(r.status_code, 400)
-        self.assertIn("at most 50 km", r.get_data(as_text=True))
+        self.assertIn("at most 20 km", r.get_data(as_text=True))
 
         r = self.post([("notes.gpx", b"hello")])
         self.assertEqual(r.status_code, 400)
@@ -209,10 +210,135 @@ class DistanceTest(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(parse_distance_form("5", "km"), 5000)
         self.assertAlmostEqual(parse_distance_form("2", "mi"), 3218.688)
-        for value, unit in (("", "km"), ("0", "km"), ("-1", "km"), ("51", "km"),
-                            ("32", "mi"), ("5", "furlongs"), ("nan", "km")):
+        for value, unit in (("", "km"), ("0", "km"), ("-1", "km"), ("21", "km"),
+                            ("13", "mi"), ("5", "furlongs"), ("nan", "km")):
             with self.assertRaises(ValueError, msg=(value, unit)):
                 parse_distance_form(value, unit)
+        self.assertEqual(parse_distance_form("20", "km"), 20_000)
+        self.assertEqual(parse_distance_form("80", "km", Limits(max_distance_km=100)), 80_000)
+        self.assertEqual(parse_distance_form("500", "km", Limits(max_distance_km=0)), 500_000)
+
+
+def gpx_line(lat1, lon1, lat2, lon2):
+    return (f'<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
+            f'<trkpt lat="{lat1}" lon="{lon1}"/><trkpt lat="{lat2}" lon="{lon2}"/>'
+            f'</trkseg></trk></gpx>').encode()
+
+
+class LimitsTest(unittest.TestCase):
+    def post(self, client, files, **form):
+        data = {"distance": "5", "unit": "km", **form,
+                "gpx": [(io.BytesIO(content), name) for name, content in files]}
+        return client.post("/search", data=data, content_type="multipart/form-data")
+
+    def test_defaults_and_env(self):
+        self.assertEqual(Limits(), Limits(3000, 20, 10, 5, 5))
+        self.assertEqual(Limits.from_env({}), Limits())
+        lim = Limits.from_env({"CAMPLOTTER_MAX_ROUTE_KM": "5000", "CAMPLOTTER_MAX_FILES": "8",
+                               "CAMPLOTTER_MAX_FILE_MB": "0", "CAMPLOTTER_MAX_QUEUED": " "})
+        self.assertEqual((lim.max_route_km, lim.max_files, lim.max_queued), (5000, 8, 5))
+        self.assertIsInstance(lim.max_files, int)
+        self.assertIsNone(lim.max_file_bytes)
+        self.assertIsNone(lim.max_request_bytes)
+        for bad in ("lots", "-1", "inf", "nan"):
+            with self.assertRaisesRegex(ValueError, "CAMPLOTTER_MAX_DISTANCE_KM"):
+                Limits.from_env({"CAMPLOTTER_MAX_DISTANCE_KM": bad})
+
+    def test_form_shows_limits(self):
+        html = create_app(fake_factory(), Limits()).test_client().get("/").get_data(as_text=True)
+        self.assertIn("Up to 20 km (12 miles)", html)
+        self.assertIn("At most 5 files at once, each up to 10 MB", html)
+        self.assertIn("Routes up to 3,000 km (1,864 miles) in total", html)
+        self.assertIn('max="20"', html)
+
+    def test_too_many_files(self):
+        client = create_app(fake_factory(), Limits(max_files=2)).test_client()
+        r = self.post(client, [("a.gpx", STAGE_1), ("b.gpx", STAGE_2), ("c.gpx", STAGE_1)])
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("You chose 3 files; upload at most 2 at a time", r.get_data(as_text=True))
+
+    def test_file_too_big(self):
+        client = create_app(fake_factory(), Limits(max_file_mb=0.0005)).test_client()  # 524 bytes
+        r = self.post(client, [("small.gpx", STAGE_2[:100]), ("big.gpx", STAGE_1 + b" " * 600)])
+        self.assertEqual(r.status_code, 400)
+        page = r.get_data(as_text=True)
+        self.assertIn("big.gpx is 0.0 MB", page)
+        self.assertNotIn("small.gpx", page)  # checked before anything is parsed
+        self.assertIn("at most 0.0005 MB", page)
+
+    def test_whole_request_too_big(self):
+        client = create_app(fake_factory(), Limits(max_file_mb=0.0005, max_files=1)).test_client()
+        r = self.post(client, [("big.gpx", b" " * 2_000_000)])
+        self.assertEqual(r.status_code, 413)
+        self.assertIn("Each file can be at most", r.get_data(as_text=True))
+
+    def test_route_too_long(self):
+        client = create_app(fake_factory(), Limits()).test_client()
+        # 45N to 60N is about 1,670 km; twice that is over 3,000 km.
+        north = gpx_line(45, 5, 60, 5)
+        r = self.post(client, [("one.gpx", north)])
+        self.assertEqual(r.status_code, 303)
+        r = self.post(client, [("one.gpx", north), ("two.gpx", north)])
+        self.assertEqual(r.status_code, 400)
+        page = r.get_data(as_text=True)
+        self.assertIn("Those routes add up to 3,3", page)
+        self.assertIn("the limit is 3,000 km (1,864 miles) in total", page)
+        r = self.post(create_app(fake_factory(), Limits(max_route_km=0)).test_client(),
+                      [("one.gpx", north), ("two.gpx", north)])
+        self.assertEqual(r.status_code, 303)
+
+    def wait_state(self, client, job_url, state, timeout=5):
+        deadline = time.time() + timeout
+        while True:
+            st = client.get(job_url + "/status").get_json()
+            if st["state"] == state:
+                return st
+            self.assertLess(time.time(), deadline, (job_url, st))
+            time.sleep(0.02)
+
+    def test_one_search_at_a_time_per_person(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        app = create_app(fake_factory(gate=gate), Limits(max_queued=2), max_running=2)
+        alice, bob = app.test_client(), app.test_client()
+
+        a1 = self.post(alice, [("a.gpx", STAGE_1)]).headers["Location"]
+        a2 = self.post(alice, [("a.gpx", STAGE_2)]).headers["Location"]
+        self.wait_state(alice, a1, "running")
+        time.sleep(0.1)
+        st = alice.get(a2 + "/status").get_json()
+        self.assertEqual(st["state"], "queued")
+        self.assertEqual(st["message"], "Waiting for your earlier search to finish")
+
+        # A third would be over Alice's limit of 2 waiting or running.
+        r = self.post(alice, [("a.gpx", STAGE_1)])
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("You already have 2 searches waiting or running", r.get_data(as_text=True))
+
+        # Bob isn't held up by Alice's queue.
+        b1 = self.post(bob, [("b.gpx", STAGE_1)]).headers["Location"]
+        self.wait_state(bob, b1, "running")
+
+        gate.set()
+        self.wait_state(alice, a1, "done")
+        self.wait_state(alice, a2, "done")
+        self.wait_state(bob, b1, "done")
+        self.assertEqual(self.post(alice, [("a.gpx", STAGE_1)]).status_code, 303)
+
+    def test_others_wait_when_server_is_busy(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        app = create_app(fake_factory(gate=gate), Limits())  # one search at a time in all
+        alice, bob = app.test_client(), app.test_client()
+        a1 = self.post(alice, [("a.gpx", STAGE_1)]).headers["Location"]
+        self.wait_state(alice, a1, "running")
+        b1 = self.post(bob, [("b.gpx", STAGE_1)]).headers["Location"]
+        time.sleep(0.1)
+        st = bob.get(b1 + "/status").get_json()
+        self.assertEqual((st["state"], st["message"]),
+                         ("queued", "Waiting for another search to finish"))
+        gate.set()
+        self.wait_state(bob, b1, "done")
 
 
 if __name__ == "__main__":

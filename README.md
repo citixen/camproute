@@ -51,6 +51,32 @@ a `route` column saying which file each campsite came from; route km counts
 from the start of that file, and a campsite near two files is listed once,
 under the first.
 
+### Limits
+
+So one upload can't tie up the public OpenStreetMap servers for hours, the web
+interface checks each search before it starts and explains anything over a
+limit:
+
+| Limit | Default | Environment variable |
+| --- | --- | --- |
+| Total route length, all files together | 3,000 km | `CAMPLOTTER_MAX_ROUTE_KM` |
+| Distance from the route | 20 km | `CAMPLOTTER_MAX_DISTANCE_KM` |
+| Size of each GPX file | 10 MB | `CAMPLOTTER_MAX_FILE_MB` |
+| Files per upload | 5 | `CAMPLOTTER_MAX_FILES` |
+| Searches one person can have waiting or running | 5 | `CAMPLOTTER_MAX_QUEUED` |
+
+Set a variable before starting the web interface to change a limit, or to 0 to
+turn it off:
+
+```powershell
+$env:CAMPLOTTER_MAX_ROUTE_KM = "5000"
+camplotter web
+```
+
+Each browser's searches run one at a time: start another while one is running
+and it waits its turn, with the progress page saying so. Only one search runs
+at a time overall, too. The command line (`camplotter camps`) has no limits.
+
 It only listens on your own computer (127.0.0.1), and results are kept in
 memory for 6 hours or until you stop it. `--port 8080` picks another port,
 `--no-browser` skips opening the browser. It's built with

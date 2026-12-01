@@ -12,6 +12,11 @@ websocket or task queue to set up.
 Several GPX files can be uploaded at once (for example the stages of one
 trip). Each is searched separately; the results are combined in upload order,
 and a campsite near two files is listed once, under the first.
+
+Uploads are checked against the limits in ``camplotter.web.limits`` (route
+length, distance, file size and count) before anything is searched. Each
+browser gets a cookie naming it, and its searches run one at a time; later
+ones wait their turn.
 """
 
 from __future__ import annotations
@@ -24,16 +29,15 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
-from flask import Flask, abort, jsonify, redirect, render_template, request, url_for, Response
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, url_for, Response
 
 from camplotter import export
 from camplotter.campsites import DEFAULT_KINDS, Campsite, find_campsites, plan_search
 from camplotter.gpx import GpxData, GpxError, Point, parse_gpx
 from camplotter.overpass import Fetcher, OverpassClient, OverpassError, default_cache_dir
+from camplotter.web.limits import Limits
 
-MAX_UPLOAD_MB = 50
-MAX_FILES = 20
-MAX_DISTANCE_M = 50_000
+USER_COOKIE = "camplotter_user"
 KEEP_JOBS_S = 6 * 3600  # finished searches stay downloadable this long
 
 FORMAT_INFO = [
@@ -66,6 +70,7 @@ class Job:
     distance_m: float
     distance_label: str
     kinds: tuple[str, ...]
+    owner: str = ""               # who asked: the browser's cookie
     state: str = "queued"         # queued, running, done, error
     message: str = "Waiting to start"
     note: str = ""                # e.g. "server busy, retrying"; cleared on the next query
@@ -83,6 +88,10 @@ class Job:
     def title(self) -> str:
         names = [r.name for r in self.routes]
         return names[0] if len(names) == 1 else f"{names[0]} + {len(names) - 1} more"
+
+    @property
+    def active(self) -> bool:
+        return self.state in ("queued", "running")
 
     @property
     def multi(self) -> bool:
@@ -105,25 +114,40 @@ class Job:
 
 
 class JobRunner:
-    """Holds jobs in memory and runs them one at a time in background threads,
-    so two browser tabs don't hit the public Overpass server at once."""
+    """Holds jobs in memory and runs each in a background thread.
 
-    def __init__(self, fetcher_factory: Callable[[Callable[[str], None]], Fetcher]):
+    Jobs start in the order they were submitted, but never two from the same
+    person at once, and at most ``max_running`` in all (1 by default, so the
+    public Overpass servers only see one search from us at a time)."""
+
+    def __init__(self, fetcher_factory: Callable[[Callable[[str], None]], Fetcher],
+                 max_running: int = 1):
         self.fetcher_factory = fetcher_factory
+        self.max_running = max_running
         self.jobs: dict[str, Job] = {}
-        self._lock = threading.Lock()       # guards self.jobs
-        self._run_lock = threading.Lock()   # one search at a time
+        self._queue: list[Job] = []                 # waiting, oldest first
+        self._cond = threading.Condition()          # guards jobs and _queue
 
-    def submit(self, job: Job) -> None:
-        with self._lock:
+    def submit(self, job: Job, max_active: int = 0) -> None:
+        """Queue a job. Raises TooManyJobs if its owner already has
+        ``max_active`` (0: no limit) searches waiting or running."""
+        with self._cond:
             self._prune()
+            if max_active and self.active_count(job.owner) >= max_active:
+                raise TooManyJobs(max_active)
             self.jobs[job.id] = job
+            self._queue.append(job)
+            self._update_waiting()
         threading.Thread(target=self._run, args=(job,), daemon=True,
                          name=f"camplotter-job-{job.id[:8]}").start()
 
     def get(self, job_id: str) -> Job | None:
-        with self._lock:
+        with self._cond:
             return self.jobs.get(job_id)
+
+    def active_count(self, owner: str) -> int:
+        with self._cond:
+            return sum(1 for j in self.jobs.values() if j.owner == owner and j.active)
 
     def _prune(self) -> None:
         cutoff = time.time() - KEEP_JOBS_S
@@ -131,26 +155,63 @@ class JobRunner:
                     if j.finished and j.finished < cutoff]:
             del self.jobs[jid]
 
+    def _running(self) -> list[Job]:
+        return [j for j in self.jobs.values() if j.state == "running"]
+
+    def _next_jobs(self) -> list[Job]:
+        """The queued jobs that may start now, oldest first."""
+        running = self._running()
+        busy = {j.owner for j in running}
+        free = (self.max_running - len(running)) if self.max_running else len(self._queue)
+        ready = []
+        for job in self._queue:
+            if len(ready) >= free:
+                break
+            if job.owner not in busy:
+                ready.append(job)
+                busy.add(job.owner)
+        return ready
+
+    def _update_waiting(self) -> None:
+        """Tell each queued job why it's waiting."""
+        ready = self._next_jobs()
+        busy = {j.owner for j in self._running()}
+        for pos, job in enumerate(self._queue):
+            if job in ready:
+                continue
+            mine = [j for j in self._queue[:pos] if j.owner == job.owner]
+            if job.owner in busy or mine:
+                n = len(mine) + (job.owner in busy)
+                job.message = ("Waiting for your earlier search to finish" if n == 1
+                               else f"Waiting for your {n} earlier searches to finish")
+            else:
+                job.message = "Waiting for another search to finish"
+
     def _run(self, job: Job) -> None:
-        if self._run_lock.locked():
-            job.message = "Waiting for another search to finish"
-        with self._run_lock:
+        with self._cond:
+            while job not in self._next_jobs():
+                self._cond.wait()
+            self._queue.remove(job)
             job.state = "running"
             job.started = time.time()
-            try:
-                self._search(job)
-            except OverpassError as exc:
-                job.state, job.error = "error", str(exc)
-                job.message = "The OpenStreetMap server didn't answer"
-            except Exception as exc:  # report anything else rather than hang the page
-                job.state, job.error = "error", f"{type(exc).__name__}: {exc}"
-                job.message = "Something went wrong"
-            else:
-                job.state = "done"
-                job.message = f"Found {len(job.sites)} campsite{'s' if len(job.sites) != 1 else ''}"
-            finally:
-                job.note = ""
-                job.finished = time.time()
+            self._update_waiting()
+        try:
+            self._search(job)
+        except OverpassError as exc:
+            job.state, job.error = "error", str(exc)
+            job.message = "The OpenStreetMap server didn't answer"
+        except Exception as exc:  # report anything else rather than hang the page
+            job.state, job.error = "error", f"{type(exc).__name__}: {exc}"
+            job.message = "Something went wrong"
+        else:
+            job.state = "done"
+            job.message = f"Found {len(job.sites)} campsite{'s' if len(job.sites) != 1 else ''}"
+        finally:
+            job.note = ""
+            job.finished = time.time()
+            with self._cond:
+                self._update_waiting()
+                self._cond.notify_all()
 
     def _search(self, job: Job) -> None:
         job.message = "Planning the search"
@@ -187,6 +248,12 @@ class JobRunner:
                 job.site_routes.append(route.name)
 
 
+class TooManyJobs(Exception):
+    def __init__(self, limit: int):
+        super().__init__(f"You already have {limit} search{'es' if limit != 1 else ''} "
+                         "waiting or running. Wait for one to finish, then try again.")
+
+
 def friendly_log(msg: str) -> str:
     """Turn the Overpass client's log lines into something for the progress page."""
     msg = msg.strip()
@@ -202,8 +269,9 @@ def _default_fetcher_factory(log: Callable[[str], None]) -> Fetcher:
     return OverpassClient(cache_dir=default_cache_dir(), log=log)
 
 
-def parse_distance_form(value: str, unit: str) -> float:
+def parse_distance_form(value: str, unit: str, limits: Limits | None = None) -> float:
     """Distance in metres from the form's number and unit. Raises ValueError."""
+    limits = limits or Limits()
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -213,8 +281,8 @@ def parse_distance_form(value: str, unit: str) -> float:
     metres = number * UNITS[unit]
     if not metres > 0:
         raise ValueError("The distance must be more than zero")
-    if metres > MAX_DISTANCE_M:
-        raise ValueError("The distance can be at most 50 km (31 miles)")
+    if limits.max_distance_m and metres > limits.max_distance_m:
+        raise ValueError(f"The distance can be at most {limits.distance_text()}")
     return metres
 
 
@@ -230,11 +298,32 @@ def _download_name(job: Job, fmt: str) -> str:
     return f"campsites_{base or 'route'}_{job.distance_label.replace(' ', '')}.{fmt}"
 
 
-def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | None = None) -> Flask:
+def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | None = None,
+               limits: Limits | None = None, max_running: int = 1) -> Flask:
+    """``limits`` defaults to ``Limits.from_env()``."""
+    limits = limits or Limits.from_env()
     app = Flask(__name__)
-    app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
-    runner = JobRunner(fetcher_factory or _default_fetcher_factory)
+    app.config["MAX_CONTENT_LENGTH"] = limits.max_request_bytes
+    runner = JobRunner(fetcher_factory or _default_fetcher_factory, max_running)
     app.extensions["camplotter_runner"] = runner
+    app.extensions["camplotter_limits"] = limits
+
+    def owner() -> str:
+        """Who's asking: a random id kept in a cookie. A browser without one
+        gets a new id now, set on this response."""
+        cookie = request.cookies.get(USER_COOKIE, "")
+        if re.fullmatch(r"[0-9a-f]{32}", cookie):
+            return cookie
+        if "camplotter_user" not in g:
+            g.camplotter_user = uuid.uuid4().hex
+        return g.camplotter_user
+
+    @app.after_request
+    def _set_user_cookie(response: Response) -> Response:
+        if not re.fullmatch(r"[0-9a-f]{32}", request.cookies.get(USER_COOKIE, "")):
+            response.set_cookie(USER_COOKIE, owner(), max_age=365 * 86400,
+                                httponly=True, samesite="Lax")
+        return response
 
     @app.template_filter("web_url")
     def web_url(value: str | None) -> str | None:
@@ -257,10 +346,10 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
             "odbl_url": export.ODBL_URL,
         }
 
-    def form_page(error: str | None = None, status: int = 200):
+    def form_page(error: str | None = None, status: int = 200, form=None):
         return render_template(
-            "index.html", error=error, form=request.form,
-            max_mb=MAX_UPLOAD_MB, max_files=MAX_FILES,
+            "index.html", error=error, limits=limits,
+            form=request.form if form is None else form,
         ), status
 
     @app.get("/")
@@ -272,28 +361,44 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
         uploads = [f for f in request.files.getlist("gpx") if f and f.filename]
         if not uploads:
             return form_page("Choose at least one GPX file.", 400)
-        if len(uploads) > MAX_FILES:
-            return form_page(f"Upload at most {MAX_FILES} files at a time.", 400)
+        if limits.max_files and len(uploads) > limits.max_files:
+            return form_page(f"You chose {len(uploads)} files; upload at most "
+                             f"{limits.max_files} at a time.", 400)
         try:
             distance_m = parse_distance_form(request.form.get("distance", ""),
-                                             request.form.get("unit", "km"))
+                                             request.form.get("unit", "km"), limits)
         except ValueError as exc:
             return form_page(str(exc), 400)
 
+        contents = [(up.filename, up.read()) for up in uploads]
+        too_big = [f"{name} is {len(data) / 1024 / 1024:.1f} MB"
+                   for name, data in contents
+                   if limits.max_file_bytes and len(data) > limits.max_file_bytes]
+        if too_big:
+            return form_page(f"{'; '.join(too_big)}. Each file can be at most "
+                             f"{limits.file_text()}.", 400)
+
         routes: list[RouteFile] = []
         problems: list[str] = []
-        for up in uploads:
+        for filename, data in contents:
             try:
-                gpx = parse_gpx(up.read())
+                gpx = parse_gpx(data)
             except GpxError as exc:
-                problems.append(f"{up.filename}: not a GPX file we can read ({exc})")
+                problems.append(f"{filename}: not a GPX file we can read ({exc})")
                 continue
             if gpx.point_count == 0:
-                problems.append(f"{up.filename}: has no track or route to search along")
+                problems.append(f"{filename}: has no track or route to search along")
                 continue
-            routes.append(RouteFile(_route_name(up.filename, gpx), gpx))
+            routes.append(RouteFile(_route_name(filename, gpx), gpx))
         if problems:
             return form_page(" ".join(problems), 400)
+
+        total_km = sum(r.length_km for r in routes)
+        if limits.max_route_km and total_km > limits.max_route_km:
+            what = "That route is" if len(routes) == 1 else "Those routes add up to"
+            return form_page(
+                f"{what} {total_km:,.0f} km; the limit is {limits.route_text()} "
+                "in total. Search part of the trip at a time.", 400)
 
         unit = request.form.get("unit", "km")
         number = distance_m / UNITS[unit]
@@ -304,8 +409,12 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
             distance_m=distance_m,
             distance_label=f"{number:g} {'miles' if unit == 'mi' and number != 1 else unit}",
             kinds=kinds,
+            owner=owner(),
         )
-        runner.submit(job)
+        try:
+            runner.submit(job, limits.max_queued)
+        except TooManyJobs as exc:
+            return form_page(str(exc), 429)
         return redirect(url_for("job_page", job_id=job.id), code=303)
 
     def get_job(job_id: str) -> Job:
@@ -355,7 +464,10 @@ def create_app(fetcher_factory: Callable[[Callable[[str], None]], Fetcher] | Non
 
     @app.errorhandler(413)
     def too_big(_exc):
-        return form_page(f"Those files are too big; the limit is {MAX_UPLOAD_MB} MB in total.", 413)
+        return form_page(f"Those files are too big. Each file can be at most "
+                         f"{limits.file_text()}, and you can upload "
+                         f"{limits.max_files} at a time.", 413,
+                         form={})  # the oversized form can't be read back
 
     return app
 
